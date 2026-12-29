@@ -1,6 +1,6 @@
 # Miqaat Wallpaper
 
-A calm live wallpaper for Windows. Today's prayer times, the next prayer, and one authentic reminder at a time with its source, drawn behind your desktop icons on a photo of a great mosque or a quiet landscape. It's written in Rust and uses about 28 MB of memory, and almost no CPU while windows cover it.
+A calm live wallpaper for Windows. Today's prayer times, the next prayer, and one authentic reminder at a time with its source, drawn behind your desktop icons on a photo of a great mosque or a quiet landscape. It's written in Rust and uses about 30 MB of memory (up to 40 MB with a second screen), and almost no CPU while windows cover it.
 
 **[Download for Windows](https://github.com/Saimon8420/miqaat-wallpaper/releases/latest/download/MiqaatWallpaper-Setup.exe)** · **[Live demo](https://saimon8420.github.io/miqaat-wallpaper/)** · [How to install](#install)
 
@@ -16,6 +16,8 @@ The **[live demo](https://saimon8420.github.io/miqaat-wallpaper/)** is an intera
 |---|---|
 | ![Hand-drawn calligraphy over moonlit dunes](docs/screenshots/02-calligraphy.jpg) | ![A live place, a mosque on a lake at midday](docs/screenshots/03-live-place.jpg) |
 | ![The prayer moment at Maghrib](docs/screenshots/04-prayer-moment.jpg) | ![Ramadan mode, counting down to iftar](docs/screenshots/05-ramadan.jpg) |
+| ![The Mosque arch look over moonlit dunes](docs/screenshots/08-mosque-arch.jpg) | ![The Dashboard look, with the prayer ring and day bar](docs/screenshots/09-dashboard.jpg) |
+| ![In Arabic, laid out from right to left](docs/screenshots/10-arabic.jpg) | ![The Big and simple look, with flip cards](docs/screenshots/11-big-and-simple.jpg) |
 | ![Bottom bar in Bangla with the system monitor, Córdoba](docs/screenshots/06-bar-bangla.jpg) | ![Centre layout with the glass card at night, Hagia Sophia](docs/screenshots/07-centre-glass.jpg) |
 
 ## What it does
@@ -23,7 +25,7 @@ The **[live demo](https://saimon8420.github.io/miqaat-wallpaper/)** is an intera
 - **Prayer times** for any city, from the [Miqaat API](https://miqaat-dev.vercel.app), with 12 calculation methods, Standard or Hanafi Asr, and a Hijri date you can adjust by ±2 days to match your country's moon sighting.
 - **The next prayer** with a countdown and a progress line. You can turn on a small, quiet Windows notification at each prayer time.
 - **One reminder at a time** (Quran, hadith, dua, dhikr, istighfar or durood), in Arabic with its meaning in English or Bangla and the exact reference. A long one takes turns, Arabic then meaning, so the letters stay large.
-- **Eight reminder styles:** Classic, Accent line, Frame, Verse marks, Chips, Minimal, Glass card and Side by side.
+- **Eleven reminder styles:** Classic, Accent line, Frame, Verse marks, Chips, Minimal, Glass card, Side by side, Mosque arch, Between lines and Star badge.
 - **Reminders follow the time of day:** morning adhkar after Fajr, adhkar after each salah, evening adhkar after Asr, the iftar dua in Ramadan, and duas before sleep.
 - **Special days**, shown only where the evidence is clear: White Days, Mondays and Thursdays, Ashura, the Day of Arafah, the first ten days of Dhu al-Hijjah, the last ten nights of Ramadan, Eid, Shawwal and Fridays. Fasting days get a heads-up the evening before.
 - **51 pictures**, or your own photo: 20 photos (Kaaba, Madinah, Al-Aqsa, Córdoba, Hagia Sophia, Shat Gumbad, Star Mosque and more), 27 drawn scenes and 4 live places. Keep one, or tick the ones you like and get a new one every day or at each prayer.
@@ -33,12 +35,13 @@ The **[live demo](https://saimon8420.github.io/miqaat-wallpaper/)** is an intera
 - **Ramadan mode:** the countdown to iftar or the end of suhoor takes the clock's place all month.
 - **Ramadan and Eid pictures** that appear by themselves: Ramadan, Laylat al-Qadr in the last ten nights, Eid al-Fitr, the Day of Arafah and Eid al-Adha. Then your own picture comes back.
 - **Times to know:** when not to pray nafl (sunrise, midday, just before sunset) and the last third of the night, with an optional quiet notification.
-- **Ready-made looks:** Full, Calm (clock, next prayer and reminder) or Picture only.
+- **Nine matched looks:** Classic, Sun path, Glass, Centre stage, Quiet corner, Desk bar, Mosque arch, Dashboard, and Big and simple. One click sets the layout, clock, colour and every style together; your picture, language, text size and chosen parts stay as they are.
+- **How much to show:** Full, Calm (clock, next prayer and reminder) or Picture only.
 - **The light follows the sky.** The picture turns rose at Fajr, gold at sunrise and orange at Maghrib, and darkens at night. You choose how dark.
-- **Clock your way:** six designs (classic, bold hours, stacked, flip tiles, a pill with a seconds ring, or an analog dial), or turn the clock off and let the next prayer lead. With seconds on, only the seconds change: nothing else on the screen moves.
-- **Fasting, next event and Qibla** as lines, chips, small cards (with how much of the fast is done) or one ruled strip.
-- **Design options:** four layouts (column, centre, corner and bottom bar), a separate clock font, weight and size, three countdown styles, a line, dots or ring for the time left, a date line you choose (weekday, Hijri date, date, city) in four styles (one line, Hijri first, moon phase with tonight's moon, short), text colour and shadow, column width, a soft shade or a frosted glass card (dark or light, adjustable blur and corners), four prayer-time styles, five system-monitor styles, five accent colours or any colour you pick, a slow camera drift, film grain and picture effects.
-- **69 fonts:** 28 Arabic, 9 Bangla and 32 English. The wallpaper can be in English, বাংলা or العربية.
+- **Clock your way:** nine designs (classic, bold hours, stacked, tiles, flip cards, a pill with a seconds ring, an analog dial, a prayer ring that fills up to the next prayer, or a mosque arch), or turn the clock off and let the next prayer lead. With seconds on, only the seconds change: nothing else on the screen moves.
+- **Fasting, next event and Qibla** as lines, chips, small cards (with how much of the fast is done), one card, a ruled strip, rows or dials.
+- **Design options:** four layouts (column, centre, corner and bottom bar), a separate clock font, weight and size, three countdown styles, a line, dots or ring for the time left, a date line you choose (weekday, Hijri date, date, city) in four styles (one line, Hijri first, moon phase with tonight's moon, short), text colour and shadow, column width, a soft shade or a frosted glass card (dark or light, adjustable blur and corners), eight prayer-time styles (row, cards, list, timeline, sun path, arches, day bar, big and small), seven system-monitor styles, five accent colours or any colour you pick, a slow camera drift, film grain and picture effects.
+- **69 fonts:** 28 Arabic, 9 Bangla and 32 English. The wallpaper can be in English, বাংলা or العربية, and Arabic is laid out from right to left.
 - **Fasting, Qibla and events:** suhoor and iftar countdowns on Ramadan and sunnah fasting days, a small Qibla compass for your city, and how many days until Ramadan or the next Eid.
 - **Reminders before prayer** (5–30 minutes, your choice) and a Jumu'ah reminder on Fridays, as quiet Windows notifications.
 - **Updates itself:** checks GitHub once a day and offers the new version in the tray menu; it installs only when you click.
@@ -98,7 +101,7 @@ You need Rust (stable, MSVC) and the Windows SDK, for the resource compiler.
 
 ```
 cargo build --release          # target/release/MiqaatWallpaper.exe
-cargo test                     # calendar, Hijri, special days, light and reminder tests
+cargo test                     # calendar, Hijri, prayer times, light, settings and reminder tests
 ```
 
 To rebuild the content library or the fonts (needs Node.js and Python 3):
