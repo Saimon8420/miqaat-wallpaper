@@ -198,7 +198,7 @@ impl App {
 
     /// Which picture each monitor shows. On Ramadan and Eid days the picture for the day comes
     /// first; otherwise the chosen one, or the next one of the rotation. For ten minutes at each
-    /// prayer time the screens with the clock show a live place with "Allahu Akbar" instead.
+    /// prayer time every screen shows a live place with "Allahu Akbar" instead.
     pub fn scenes_now(&self) -> Vec<View> {
         let (days, sec) = self.now();
         let count = self.monitors.len().max(1);
@@ -234,7 +234,7 @@ impl App {
         };
         if let Some(prayer) = self.moment() {
             let skies = [0, 0, 2, 3, 4, 5];
-            for k in self.panel_monitors() {
+            for k in self.panels_now() {
                 if let Some(v) = views.get_mut(k) {
                     *v = View { pic: Pic::Live(gallery::moment_place(&self.s.scene, prayer), skies[prayer]), writing: Writing::Takbir };
                 }
@@ -295,7 +295,7 @@ impl App {
     /// (Re)builds the renderer when the pictures or fonts changed. Returns true if it did.
     pub fn ensure_renderer(&mut self) -> bool {
         let scenes = self.scenes_now();
-        let key = format!("{}|{:?}|{:?}|{:?}", self.s.look_key(), self.panel_monitors(), scenes, self.monitors.iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect::<Vec<_>>());
+        let key = format!("{}|{:?}|{:?}|{:?}", self.s.look_key(), self.panels_now(), scenes, self.monitors.iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect::<Vec<_>>());
         if self.renderer.is_some() && key == self.look_key {
             return false;
         }
@@ -830,12 +830,34 @@ impl App {
         }
     }
 
+    /// The screens with text on them now. In a prayer moment that is every screen, so they change
+    /// together; only a screen that keeps the user's normal wallpaper is left alone.
+    pub fn panels_now(&self) -> Vec<usize> {
+        let mut v = self.panel_monitors();
+        if self.moment().is_some() {
+            v.extend((0..self.monitors.len()).filter(|&k| !self.keeps_wallpaper(k)));
+            v.sort();
+            v.dedup();
+        }
+        v
+    }
+
+    /// The screens that must be covered before a repaint may wait: the ones with text now, and the
+    /// ones still showing a prayer moment that has to be taken down.
+    pub fn panels_watched(&self) -> Vec<usize> {
+        let mut v = self.panels_now();
+        v.extend(self.scene_key.iter().enumerate().filter(|(_, x)| x.writing == Writing::Takbir).map(|(k, _)| k));
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// Parts of the screen that change every minute (client coordinates), one per panel.
     pub fn panel_rects(&self) -> Vec<RECT> {
         if self.s.bare() {
             return vec![];
         }
-        self.panel_monitors().into_iter().filter_map(|i| self.panel_rect(i)).collect()
+        self.panels_now().into_iter().filter_map(|i| self.panel_rect(i)).collect()
     }
 
     fn panel_rect(&self, i: usize) -> Option<RECT> {
@@ -967,6 +989,33 @@ mod tests {
         }
         // with sunrise hidden the next prayer after Fajr is Dhuhr
         assert_eq!(at(day, "next", false, 300).0, "Dhuhr");
+    }
+
+    #[test]
+    fn every_screen_changes_at_a_prayer_time() {
+        let mut a = App::new(Settings { panel_on: "2".into(), prayer_moment: true, ..Settings::default() });
+        a.monitors = vec![RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, RECT { left: 1920, top: 0, right: 3840, bottom: 1080 }];
+        a.month = Some(month("dec", &[("2026-12-29", "19 Rajab 1448")]));
+        a.fake_day = Some(times::days_from_civil(2026, 12, 29));
+        a.fake_now = Some(1144 * 60); // Isha is at 1140
+        assert_eq!(a.panels_now(), [0, 1]);
+        let v = a.scenes_now();
+        assert!(v.iter().all(|x| x.writing == Writing::Takbir) && v[0] == v[1]);
+        a.scene_key = v;
+        // ten minutes later only the chosen screen has the clock again, and the other one is
+        // watched until its prayer moment is painted over
+        a.fake_now = Some(1150 * 60);
+        assert_eq!(a.panels_now(), [1]);
+        assert_eq!(a.panels_watched(), [0, 1]);
+        a.scene_key = a.scenes_now();
+        assert_eq!(a.panels_watched(), [1]);
+        assert!(a.scenes_now().iter().all(|x| x.writing != Writing::Takbir));
+        // a screen that keeps the normal wallpaper is left alone
+        a.s.panel_on = "main".into();
+        a.s.monitors = "main".into();
+        a.user_wallpaper = "Cargo.toml".into(); // any file that exists
+        a.fake_now = Some(1144 * 60);
+        assert_eq!(a.panels_now(), [a.primary]);
     }
 
     #[test]

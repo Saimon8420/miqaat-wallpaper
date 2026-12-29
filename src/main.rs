@@ -314,7 +314,7 @@ fn panel_hidden() -> bool {
         }
         BOOL(if look.covered.iter().all(|c| *c) { 0 } else { 1 })
     }
-    let panels = with_app(|a| a.panel_monitors()).unwrap_or_default();
+    let panels = with_app(|a| a.panels_watched()).unwrap_or_default();
     let works = screen_work_areas();
     let targets: Vec<RECT> = panels.iter().filter_map(|&i| works.get(i).copied()).collect();
     if targets.is_empty() {
@@ -705,7 +705,7 @@ unsafe extern "system" fn wall_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 match &a.renderer {
                     Some(r) => {
                         let before = (r.clock_rect.borrow().clone(), r.strip_rect.borrow().clone());
-                        if let Err(e) = r.paint(ps.hdc, ps.rcPaint, &a.monitors, &a.work, &a.panel_monitors(), &f, &st) {
+                        if let Err(e) = r.paint(ps.hdc, ps.rcPaint, &a.monitors, &a.work, &a.panels_now(), &f, &st) {
                             log(&format!("paint: {e}"));
                         }
                         let after = (r.clock_rect.borrow().clone(), r.strip_rect.borrow().clone());

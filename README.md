@@ -31,7 +31,7 @@ The **[live demo](https://saimon8420.github.io/miqaat-wallpaper/)** is an intera
 - **51 pictures**, or your own photo: 20 photos (Kaaba, Madinah, Al-Aqsa, Córdoba, Hagia Sophia, Shat Gumbad, Star Mosque and more), 27 drawn scenes and 4 live places. Keep one, or tick the ones you like and get a new one every day or at each prayer.
 - **Hand-drawn calligraphy** on 26 of the drawn scenes, each with its meaning. One switch leaves the picture without the writing.
 - **Live places:** a mosque on a lake, a river village, a desert oasis and an old city, whose sky changes at seven moments of the day with your prayer times.
-- **Prayer moment:** for ten minutes at each prayer time the wallpaper shows "Allahu Akbar", the prayer's name and its time on a live place.
+- **Prayer moment:** for ten minutes at each prayer time every screen shows "Allahu Akbar", the prayer's name and its time on a live place.
 - **Ramadan mode:** the countdown to iftar or the end of suhoor takes the clock's place all month.
 - **Ramadan and Eid pictures** that appear by themselves: Ramadan, Laylat al-Qadr in the last ten nights, Eid al-Fitr, the Day of Arafah and Eid al-Adha. Then your own picture comes back.
 - **Times to know:** when not to pray nafl (sunrise, midday, just before sunset) and the last third of the night, with an optional quiet notification.
