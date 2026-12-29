@@ -199,3 +199,16 @@ pub fn uninstall() {
     ask("Miqaat Wallpaper has been removed.", MB_OK | MB_ICONINFORMATION);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::VERSION;
+
+    /// The version Windows shows in the file's Properties is written by hand.
+    #[test]
+    fn the_file_details_have_this_version() {
+        let rc = include_str!("../res/app.rc");
+        assert_eq!(rc.matches(&format!("\"{VERSION}\"")).count(), 2);
+        assert_eq!(rc.matches(&format!("{},0", VERSION.replace('.', ","))).count(), 2);
+        assert!(include_str!("../res/app.manifest").contains(&format!("version=\"{VERSION}.0\"")));
+    }
+}
