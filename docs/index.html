@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Miqaat Wallpaper · a calm prayer-time wallpaper for Windows</title>
-<meta name="description" content="Free live wallpaper for Windows: prayer times, the next prayer, and one authentic reminder at a time with its source. Written in Rust, about 28 MB of memory.">
+<meta name="description" content="Free live wallpaper for Windows: prayer times, the next prayer, and one authentic reminder at a time with its source. Written in Rust, about 30 MB of memory.">
 <link rel="icon" href="icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@200;300;400;500;600&family=Manrope:wght@200;300;400;500;600&family=Plus+Jakarta+Sans:wght@200;300;400;500;600&family=Lora:wght@400;500&family=Inter:wght@200;300;400;500&family=Outfit:wght@200;300;400;500&family=Sora:wght@200;300;400;500&family=DM+Sans:wght@200;300;400;500&family=Urbanist:wght@200;300;400;500&family=Fraunces:opsz,wght@9..144,300;9..144,400&family=Playfair+Display:wght@400;500&family=JetBrains+Mono:wght@200;300;400&family=Noto+Naskh+Arabic:wght@400;500;600&family=Scheherazade+New:wght@400;600&family=Amiri:wght@400;700&family=Cairo:wght@300;400;500;600&family=Noto+Kufi+Arabic:wght@400;500&family=Tajawal:wght@300;400;500&family=Almarai:wght@300;400&family=IBM+Plex+Sans+Arabic:wght@300;400;500&family=Readex+Pro:wght@300;400&family=Lateef:wght@400;500&family=Reem+Kufi:wght@400;500&family=Noto+Sans+Bengali:wght@400;500&family=Hind+Siliguri:wght@300;400;500&family=Tiro+Bangla&family=Baloo+Da+2:wght@400;500&display=swap" rel="stylesheet">
@@ -206,7 +206,7 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
 .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px;margin-top:30px}
 .gal figure{margin:0;padding:6px;border-radius:20px;background:rgba(22,20,15,.035);box-shadow:inset 0 0 0 1px rgba(22,20,15,.05)}
 .gal img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px}
-.shot{max-width:660px;margin-top:18px;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px rgba(22,20,15,.1)}.shot img{display:block;width:100%}
+.shot{max-width:660px;margin-top:18px;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px rgba(22,20,15,.1)}.shot.wide{max-width:960px}.shot img{display:block;width:100%}
 .gal figcaption{font-size:13.5px;color:var(--ink2);padding:8px 6px 2px}
 </style>
 </head>
@@ -214,7 +214,7 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
 <div class="wrap">
   <span class="eyebrow">Free · Windows 10 &amp; 11</span>
   <h1>Miqaat Wallpaper.<br><em>Your desktop, in rhythm with salah.</em></h1>
-  <p class="lead">A calm wallpaper for Windows. Prayer times from the Miqaat API, one authentic reminder at a time with its source, and special days marked only where the evidence is sound. Written in Rust; about 28 MB of memory.</p>
+  <p class="lead">A calm wallpaper for Windows. Prayer times from the Miqaat API, one authentic reminder at a time with its source, and special days marked only where the evidence is sound. Written in Rust; about 30 MB of memory.</p>
   <div class="cta"><a class="dl" href="https://github.com/Saimon8420/miqaat-wallpaper/releases/latest/download/MiqaatWallpaper-Setup.exe">Download for Windows<span>MiqaatWallpaper-Setup.exe · 37 MB</span></a><a class="gh" href="https://github.com/Saimon8420/miqaat-wallpaper">Source on GitHub</a><a class="gh" href="#install">How to install</a></div>
 
   <div class="bezel"><div class="screen" id="screen">
@@ -326,7 +326,14 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
   <p class="cap">This page is a live preview of the main settings: city, method, Asr time and Hijri date fetch real times from the Miqaat API. The real wallpaper draws the same thing natively, behind your desktop icons, and has <a href="#new">more to choose from</a>.</p>
 
   <section id="new">
-    <span class="eyebrow">New in 1.6</span>
+    <span class="eyebrow">New in 1.7</span>
+    <h2>Nine looks, matched in one click.</h2>
+    <div class="gal"><figure><img src="calligraphy/look-classic.jpg" alt="Classic look" loading="lazy"><figcaption>Classic</figcaption></figure><figure><img src="calligraphy/look-sun-path.jpg" alt="Sun path look" loading="lazy"><figcaption>Sun path</figcaption></figure><figure><img src="calligraphy/look-glass.jpg" alt="Glass look" loading="lazy"><figcaption>Glass</figcaption></figure><figure><img src="calligraphy/look-centre-stage.jpg" alt="Centre stage look" loading="lazy"><figcaption>Centre stage</figcaption></figure><figure><img src="calligraphy/look-quiet-corner.jpg" alt="Quiet corner look" loading="lazy"><figcaption>Quiet corner</figcaption></figure><figure><img src="calligraphy/look-desk-bar.jpg" alt="Desk bar look" loading="lazy"><figcaption>Desk bar</figcaption></figure><figure><img src="calligraphy/look-mosque-arch.jpg" alt="Mosque arch look" loading="lazy"><figcaption>Mosque arch</figcaption></figure><figure><img src="calligraphy/look-dashboard.jpg" alt="Dashboard look" loading="lazy"><figcaption>Dashboard</figcaption></figure><figure><img src="calligraphy/look-big-and-simple.jpg" alt="Big and simple look" loading="lazy"><figcaption>Big and simple</figcaption></figure></div>
+    <h3 style="margin-top:46px">Arabic reads from the right</h3>
+    <div class="shot wide"><img src="screenshots/10-arabic.jpg" alt="The wallpaper in Arabic, laid out from right to left" loading="lazy"></div>
+  </section>
+  <section id="through-the-day">
+    <span class="eyebrow">Through the day</span>
     <h2>For the prayer, the night and Ramadan.</h2>
     <div class="gal"><figure><img src="calligraphy/new-moment.jpg" alt="Prayer moment: ten minutes of &quot;Allahu Akbar&quot; at each prayer time" loading="lazy"><figcaption>Prayer moment: ten minutes of &quot;Allahu Akbar&quot; at each prayer time</figcaption></figure><figure><img src="calligraphy/new-ramadan.jpg" alt="Ramadan mode: the time left to iftar leads" loading="lazy"><figcaption>Ramadan mode: the time left to iftar leads</figcaption></figure><figure><img src="calligraphy/new-third.jpg" alt="The last third of the night, and how long until Fajr" loading="lazy"><figcaption>The last third of the night, and how long until Fajr</figcaption></figure><figure><img src="calligraphy/new-nafl.jpg" alt="The short times with no nafl prayer" loading="lazy"><figcaption>The short times with no nafl prayer</figcaption></figure><figure><img src="calligraphy/new-calm.jpg" alt="Calm look: clock, next prayer and reminder" loading="lazy"><figcaption>Calm look: clock, next prayer and reminder</figcaption></figure><figure><img src="calligraphy/new-picture.jpg" alt="Picture only look" loading="lazy"><figcaption>Picture only look</figcaption></figure></div>
     <h3 style="margin-top:46px">Every picture in one gallery</h3>
@@ -341,8 +348,8 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
         <li>Morning adhkar from Fajr to sunrise, evening adhkar after Asr, adhkar after each salah for 15 minutes</li>
         <li>Durood and the Surah al-Kahf reminder on Fridays; duas before sleep late at night</li>
         <li>Arabic, meaning in English or Bangla, and the exact reference on every one</li></ul></div></div>
-      <div class="cell b4"><div class="core"><span class="tag">Memory</span><div class="big">~28<small> MB</small></div><p style="margin-top:10px">Measured on a two-monitor 1080p desktop. Redraws about once a minute (every 2 seconds for the small system strip, if on) and pauses during games and full-screen video.</p>
-        <div class="cmp"><div class="me">Rust (this app)<span>~28 MB</span><i><b style="width:9%"></b></i></div><div>Tauri / WebView2<span>~90 MB</span><i><b style="width:32%"></b></i></div><div>Electron<span>~220 MB</span><i><b style="width:80%"></b></i></div></div></div></div>
+      <div class="cell b4"><div class="core"><span class="tag">Memory</span><div class="big">~30<small> MB</small></div><p style="margin-top:10px">With one 1080p screen; up to 40 MB with a different picture on a second one. Redraws about once a minute (every 2 seconds for the small system strip, if on) and pauses during games and full-screen video.</p>
+        <div class="cmp"><div class="me">Rust (this app)<span>~30 MB</span><i><b style="width:9%"></b></i></div><div>Tauri / WebView2<span>~90 MB</span><i><b style="width:32%"></b></i></div><div>Electron<span>~220 MB</span><i><b style="width:80%"></b></i></div></div></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Special days</span><h3>Only what is authentic</h3><ul>
         <li>White Days, Mondays and Thursdays, Ashura, the Day of Arafah</li>
         <li>The first ten days of Dhul Hijjah, the last ten nights of Ramadan, Eid, six days of Shawwal</li>
@@ -355,7 +362,7 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
         <li>20 photos, 27 drawn scenes and 4 live places whose sky follows your prayer times</li>
         <li>Tick the ones you like in the gallery; they change every day or at each prayer</li>
         <li>Hand-drawn calligraphy with its meaning, or the picture alone: one switch</li>
-        <li>Three ready-made looks: Full, Calm, or Picture only</li></ul></div></div>
+        <li>Show everything, a calm few lines, or the picture only</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Ramadan &amp; Eid</span><h3>The right picture on the right day</h3><ul>
         <li>The countdown to iftar or suhoor leads all month, with Laylat al-Qadr in the last ten nights</li>
         <li>Eid al-Fitr, the Day of Arafah and Eid al-Adha, by the Hijri date</li>
@@ -366,19 +373,23 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
         <li>When not to pray nafl, and when the last third of the night starts</li>
         <li>A quiet notification a few minutes before each prayer, and before Jumu'ah</li>
         <li>Rest your eyes: an optional reminder every 20 to 60 minutes</li>
-        <li>69 fonts in Arabic, Bangla and English, and 18 ways to style the clock, date, text and cards</li></ul></div></div>
+        <li>69 fonts in Arabic, Bangla and English, and a style of your own for the clock, date, text and cards</li></ul></div></div>
       <div class="cell b4"><div class="core"><span class="tag">Updates</span><h3>Checks once a day</h3><p style="margin-top:12px">A small helper asks GitHub for a new version and closes again. You choose when to install, from the tray menu.</p></div></div>
-      <div class="cell b6"><div class="core"><span class="tag">Reminder</span><h3>Eight reminder styles</h3><ul>
-        <li>Classic, accent line, frame, verse marks, chips, minimal, glass card, or side by side</li>
+      <div class="cell b6"><div class="core"><span class="tag">Reminder</span><h3>Eleven reminder styles</h3><ul>
+        <li>Classic, accent line, frame, verse marks, chips, minimal, glass card, side by side, mosque arch, between lines, or star badge</li>
         <li>A long dua takes turns with its meaning, so the letters stay large</li>
         <li>871 reminders: 340 Quran verses, 215 duas, 64 dhikr, 224 hadith, 21 istighfar and durood, all with Bangla</li>
-        <li>About 28 MB of memory, and no redrawing while a window covers the wallpaper</li></ul></div></div>
-      <div class="cell b6"><div class="core"><span class="tag">Clock</span><h3>Six designs, or none</h3><ul>
-        <li>Classic, bold hours, stacked, flip tiles, a pill with a seconds ring, or an analog dial</li>
+        <li>No redrawing while a window covers the wallpaper</li></ul></div></div>
+      <div class="cell b6"><div class="core"><span class="tag">Clock</span><h3>Nine designs, or none</h3><ul>
+        <li>Classic, bold hours, stacked, tiles, flip cards, a pill with a seconds ring, an analog dial, a prayer ring, or a mosque arch</li>
         <li>Turn the clock off and the next prayer becomes the headline</li>
         <li>With seconds on, only the seconds change; nothing else moves</li></ul></div></div>
-      <div class="cell b6" style="grid-column:1/-1"><div class="core"><span class="tag">At a glance</span><h3>Fasting, next event and Qibla</h3><ul>
-        <li>As lines, chips, small cards or one ruled strip</li>
+      <div class="cell b6"><div class="core"><span class="tag">Looks</span><h3>Nine matched looks</h3><ul>
+        <li>One click sets the layout, clock, colour and every style together</li>
+        <li>Your picture, language, text size and chosen parts stay as they are</li>
+        <li>Change anything afterwards</li></ul></div></div>
+      <div class="cell b6"><div class="core"><span class="tag">At a glance</span><h3>Fasting, next event and Qibla</h3><ul>
+        <li>As lines, chips, small cards, one card, a ruled strip, rows or dials</li>
         <li>The iftar card shows how much of the fast is done</li>
         <li>Uses the empty space beside the countdown</li></ul></div></div>
     </div>
@@ -422,13 +433,18 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
   </section>
   <section id="reminders">
     <span class="eyebrow">Reminder</span>
-    <h2>Eight ways to show the reminder.</h2>
-    <div class="gal"><figure><img src="calligraphy/reminder-classic.jpg" alt="Classic reminder style" loading="lazy"><figcaption>Classic</figcaption></figure><figure><img src="calligraphy/reminder-accent.jpg" alt="Accent line reminder style" loading="lazy"><figcaption>Accent line</figcaption></figure><figure><img src="calligraphy/reminder-frame.jpg" alt="Frame reminder style" loading="lazy"><figcaption>Frame</figcaption></figure><figure><img src="calligraphy/reminder-marks.jpg" alt="Verse marks reminder style" loading="lazy"><figcaption>Verse marks</figcaption></figure><figure><img src="calligraphy/reminder-chips.jpg" alt="Chips reminder style" loading="lazy"><figcaption>Chips</figcaption></figure><figure><img src="calligraphy/reminder-minimal.jpg" alt="Minimal reminder style" loading="lazy"><figcaption>Minimal</figcaption></figure><figure><img src="calligraphy/reminder-glass.jpg" alt="Glass card reminder style" loading="lazy"><figcaption>Glass card</figcaption></figure><figure><img src="calligraphy/reminder-side.jpg" alt="Side by side reminder style" loading="lazy"><figcaption>Side by side</figcaption></figure></div>
+    <h2>Eleven ways to show the reminder.</h2>
+    <div class="gal"><figure><img src="calligraphy/reminder-classic.jpg" alt="Classic reminder style" loading="lazy"><figcaption>Classic</figcaption></figure><figure><img src="calligraphy/reminder-accent.jpg" alt="Accent line reminder style" loading="lazy"><figcaption>Accent line</figcaption></figure><figure><img src="calligraphy/reminder-frame.jpg" alt="Frame reminder style" loading="lazy"><figcaption>Frame</figcaption></figure><figure><img src="calligraphy/reminder-marks.jpg" alt="Verse marks reminder style" loading="lazy"><figcaption>Verse marks</figcaption></figure><figure><img src="calligraphy/reminder-chips.jpg" alt="Chips reminder style" loading="lazy"><figcaption>Chips</figcaption></figure><figure><img src="calligraphy/reminder-minimal.jpg" alt="Minimal reminder style" loading="lazy"><figcaption>Minimal</figcaption></figure><figure><img src="calligraphy/reminder-glass.jpg" alt="Glass card reminder style" loading="lazy"><figcaption>Glass card</figcaption></figure><figure><img src="calligraphy/reminder-side.jpg" alt="Side by side reminder style" loading="lazy"><figcaption>Side by side</figcaption></figure><figure><img src="calligraphy/reminder-arch.jpg" alt="Mosque arch reminder style" loading="lazy"><figcaption>Mosque arch</figcaption></figure><figure><img src="calligraphy/reminder-ruled.jpg" alt="Between lines reminder style" loading="lazy"><figcaption>Between lines</figcaption></figure><figure><img src="calligraphy/reminder-medal.jpg" alt="Star badge reminder style" loading="lazy"><figcaption>Star badge</figcaption></figure></div>
   </section>
   <section id="clocks">
     <span class="eyebrow">Clock</span>
-    <h2>Six clocks, or none at all.</h2>
-    <div class="gal"><figure><img src="calligraphy/clock-classic.jpg" alt="Classic clock" loading="lazy"><figcaption>Classic</figcaption></figure><figure><img src="calligraphy/clock-split.jpg" alt="Bold hours clock" loading="lazy"><figcaption>Bold hours</figcaption></figure><figure><img src="calligraphy/clock-stack.jpg" alt="Stacked clock" loading="lazy"><figcaption>Stacked</figcaption></figure><figure><img src="calligraphy/clock-tiles.jpg" alt="Tiles clock" loading="lazy"><figcaption>Tiles</figcaption></figure><figure><img src="calligraphy/clock-pill.jpg" alt="Pill clock" loading="lazy"><figcaption>Pill</figcaption></figure><figure><img src="calligraphy/clock-dial.jpg" alt="Dial clock" loading="lazy"><figcaption>Dial</figcaption></figure></div>
+    <h2>Nine clocks, or none at all.</h2>
+    <div class="gal"><figure><img src="calligraphy/clock-classic.jpg" alt="Classic clock" loading="lazy"><figcaption>Classic</figcaption></figure><figure><img src="calligraphy/clock-split.jpg" alt="Bold hours clock" loading="lazy"><figcaption>Bold hours</figcaption></figure><figure><img src="calligraphy/clock-stack.jpg" alt="Stacked clock" loading="lazy"><figcaption>Stacked</figcaption></figure><figure><img src="calligraphy/clock-tiles.jpg" alt="Tiles clock" loading="lazy"><figcaption>Tiles</figcaption></figure><figure><img src="calligraphy/clock-flap.jpg" alt="Flip cards clock" loading="lazy"><figcaption>Flip cards</figcaption></figure><figure><img src="calligraphy/clock-pill.jpg" alt="Pill clock" loading="lazy"><figcaption>Pill</figcaption></figure><figure><img src="calligraphy/clock-dial.jpg" alt="Dial clock" loading="lazy"><figcaption>Dial</figcaption></figure><figure><img src="calligraphy/clock-ring.jpg" alt="Prayer ring clock" loading="lazy"><figcaption>Prayer ring</figcaption></figure><figure><img src="calligraphy/clock-arch.jpg" alt="Mosque arch clock" loading="lazy"><figcaption>Mosque arch</figcaption></figure></div>
+  </section>
+  <section id="prayer-times">
+    <span class="eyebrow">Prayer times</span>
+    <h2>Eight ways to show the day.</h2>
+    <div class="gal"><figure><img src="calligraphy/times-row.jpg" alt="Row prayer times" loading="lazy"><figcaption>Row</figcaption></figure><figure><img src="calligraphy/times-grid.jpg" alt="Cards prayer times" loading="lazy"><figcaption>Cards</figcaption></figure><figure><img src="calligraphy/times-list.jpg" alt="List prayer times" loading="lazy"><figcaption>List</figcaption></figure><figure><img src="calligraphy/times-timeline.jpg" alt="Timeline prayer times" loading="lazy"><figcaption>Timeline</figcaption></figure><figure><img src="calligraphy/times-sun.jpg" alt="Sun path prayer times" loading="lazy"><figcaption>Sun path</figcaption></figure><figure><img src="calligraphy/times-arches.jpg" alt="Arches prayer times" loading="lazy"><figcaption>Arches</figcaption></figure><figure><img src="calligraphy/times-day.jpg" alt="Day bar prayer times" loading="lazy"><figcaption>Day bar</figcaption></figure><figure><img src="calligraphy/times-focus.jpg" alt="Big and small prayer times" loading="lazy"><figcaption>Big and small</figcaption></figure></div>
   </section>
   <section id="install">
     <span class="eyebrow">Install</span>
