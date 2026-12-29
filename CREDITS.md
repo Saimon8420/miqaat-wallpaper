@@ -2,7 +2,7 @@
 
 ## Photos
 
-All 20 pictures come from Wikimedia Commons. They were cropped to 16:9 and kept at up to 3840×2160 (4K), the original size where it is smaller (`tools/fetch_scenes.py`); each stays under its original licence (CC BY-SA pictures are shared under the same licence). Thank you to every photographer.
+All 20 photos come from Wikimedia Commons. They were cropped to 16:9 and kept at up to 3840×2160 (4K), the original size where it is smaller (`tools/fetch_scenes.py`); each stays under its original licence (CC BY-SA pictures are shared under the same licence). Thank you to every photographer.
 
 | Picture | Author | Licence | Source |
 |---|---|---|---|
@@ -26,6 +26,10 @@ All 20 pictures come from Wikimedia Commons. They were cropped to 16:9 and kept 
 | Wadi Rum | Berthold Werner | CC BY-SA 3.0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Wadi_Rum_BW_10.JPG) |
 | Sahara | Thomas Fuhrmann | CC BY-SA 4.0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Erg_Chebbi_sunset.jpg) |
 | Desert night | Chrdoerr | CC BY-SA 4.0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Mesmerising_natural_beauty_-_the_milky_way_and_the_desert_at_Al_Quaa.jpg) |
+
+## Calligraphy
+
+The hand-drawn writing on the drawn pictures, and the "Allahu Akbar" of the prayer moment, are public-domain (CC0) artworks from [FreeSVG](https://freesvg.org), traced again for this app. The scenes behind them are drawn by code in `tools/pictures/`.
 
 ## Fonts
 
