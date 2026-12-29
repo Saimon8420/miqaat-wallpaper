@@ -64,7 +64,10 @@ const BIG: (f32, f32) = (368.0, 207.0);
 const SMALL: (u32, u32) = (192, 108);
 const NAME_H: f32 = 24.0;
 const KINDS: [(&str, &str); 6] = [("quran", "Quran"), ("hadith", "Hadith"), ("dua", "Dua"), ("dhikr", "Dhikr"), ("istighfar", "Istighfar"), ("durood", "Durood")];
-const REMINDER_STYLES: [(&str, &str); 8] = [
+const REMINDER_STYLES: [(&str, &str); 11] = [
+    ("arch", "Mosque arch"),
+    ("ruled", "Between lines"),
+    ("medal", "Star badge"),
     ("classic", "Classic"),
     ("accent", "Accent line"),
     ("frame", "Frame"),
@@ -94,6 +97,7 @@ enum Ctl {
     Slider(i64, i64, &'static str),
     Kinds,
     Shows,
+    Matched,
     DateParts,
     City,
     /// All pictures: a big preview, filters and tiles.
@@ -111,6 +115,11 @@ struct Row {
     hint: &'static str,
     key: &'static str,
     ctl: Ctl,
+}
+
+/// A list that opens, from fixed choices.
+fn list(o: &[(&str, &str)]) -> Ctl {
+    Ctl::Drop(o.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect())
 }
 
 fn rows() -> Vec<Row> {
@@ -148,27 +157,28 @@ fn rows() -> Vec<Row> {
         r(1, "", "Show", "Pick the kinds of reminders", "kinds", Ctl::Kinds),
         r(1, "", "Change every", "A new reminder fades in", "interval", seg(&[("5", "5m"), ("10", "10m"), ("15", "15m"), ("30", "30m"), ("60", "1h")])),
         r(1, "", "Meaning", "Shown under the Arabic", "meaning", seg(&[("en", "English"), ("bn", "বাংলা"), ("none", "Arabic only")])),
-        r(1, "", "Reminder style", "How the reminder sits on the wallpaper", "reminder_style", Ctl::Drop(REMINDER_STYLES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect())),
         r(1, "Smart timing", "Follow the time of day", "Morning and evening adhkar, adhkar after salah, before sleep", "follow_time", Ctl::Switch),
         r(1, "Smart timing", "Special days", "White Days, Monday/Thursday fasts, Ashura, Arafah, Ramadan…", "special_days", Ctl::Switch),
         r(2, "", "Change picture", "Photos, calligraphy, live places, or your own photo", "rotate", Ctl::Gallery),
         r(2, "", "Ramadan & Eid pictures", "By themselves in Ramadan, on Eid al-Fitr, Arafah and Eid al-Adha", "occasions", Ctl::Switch),
         r(2, "Light", "Light follows the sky", "Rose at Fajr, gold at sunrise, warm at Asr, orange at Maghrib, blue at Isha", "light_follows", Ctl::Switch),
         r(2, "Light", "Night darkness", "How dark the picture gets after Isha", "night_dark", Ctl::Slider(0, 100, "%")),
-        r(2, "Light", "Panel shade", "How dark the area behind the text is", "shade", Ctl::Slider(0, 100, "%")),
         r(2, "Effects", "Picture effect", "", "effect", seg(&[("none", "Natural"), ("warm", "Warm"), ("cool", "Cool"), ("mono", "B&W"), ("blur", "Blur")])),
         r(2, "Effects", "Slow camera drift", "A gentle zoom, redrawn once a minute", "drift", Ctl::Switch),
         r(2, "Effects", "Film grain", "", "grain", Ctl::Switch),
-        r(3, "", "Ready-made look", "A quick start; every part can still be changed below", "look", seg(&LOOKS)),
+        r(3, "", "Matched look", "Everything set to suit each other; then change any part below", "", Ctl::Matched),
+        r(3, "", "How much to show", "Your colours and styles stay the same", "look", seg(&LOOKS)),
         r(3, "", "Layout", "How the information sits on the picture", "layout", seg(&[("column", "Column"), ("centre", "Centre"), ("corner", "Corner"), ("bar", "Bar")])),
         r(3, "", "Side", "Put the text away from your icons", "side", seg(&[("left", "Left"), ("right", "Right")])),
         r(3, "", "Spacing", "Together keeps the clock, reminder and times as one block", "spacing", seg(&[("together", "Together"), ("spread", "Spread")])),
         r(3, "", "Behind the text", "", "behind", seg(&[("shade", "Soft shade"), ("glass", "Glass card"), ("none", "Nothing")])),
+        r(3, "", "Panel shade", "How dark the area behind the text is", "shade", Ctl::Slider(0, 100, "%")),
         r(3, "", "Accent colour", "Headings, the progress line and the current prayer", "accent", Ctl::Accent),
         r(3, "", "Show on wallpaper", "", "", Ctl::Shows),
-        r(3, "", "Fasting, event and Qibla", "How they sit under the next prayer", "info_style", seg(&[("lines", "Lines"), ("chips", "Chips"), ("cards", "Cards"), ("strip", "Strip")])),
+        r(3, "", "Fasting, event and Qibla", "How they sit under the next prayer", "info_style", list(&[("lines", "Lines"), ("chips", "Chips"), ("cards", "Cards"), ("panel", "One card"), ("strip", "Strip"), ("rows", "Rows"), ("dials", "Dials")])),
+        r(3, "", "Reminder style", "How the reminder sits on the wallpaper", "reminder_style", list(&REMINDER_STYLES)),
         r(3, "Clock", "Show the clock", "Turn it off to keep only the next prayer and the rest", "show_clock", Ctl::Switch),
-        r(3, "Clock", "Clock design", "", "clock_design", seg(&[("classic", "Classic"), ("split", "Bold hours"), ("stack", "Stacked"), ("tiles", "Tiles"), ("pill", "Pill"), ("dial", "Dial")])),
+        r(3, "Clock", "Clock design", "", "clock_design", list(&[("classic", "Classic"), ("split", "Bold hours"), ("stack", "Stacked"), ("tiles", "Tiles"), ("flap", "Flip cards"), ("pill", "Pill"), ("dial", "Dial"), ("ring", "Prayer ring"), ("arch", "Mosque arch")])),
         r(3, "Clock", "Clock font", "", "clock_font", Ctl::Font('c')),
         r(3, "Clock", "Clock weight", "", "clock_style", seg(&[("thin", "Thin"), ("light", "Light"), ("bold", "Bold")])),
         r(3, "Clock", "Clock size", "", "clock_size", Ctl::Slider(70, 130, "%")),
@@ -187,11 +197,11 @@ fn rows() -> Vec<Row> {
         r(3, "Glass card", "Glass tint", "When Behind the text is Glass card", "glass_tint", seg(&[("dark", "Dark"), ("light", "Light")])),
         r(3, "Glass card", "Glass blur", "", "glass_blur", Ctl::Slider(0, 30, "")),
         r(3, "Glass card", "Card corners", "", "corners", seg(&[("square", "Square"), ("round", "Round"), ("very", "Very round")])),
-        r(3, "Prayer times", "Style", "How today's times are shown", "times_style", seg(&[("row", "Row"), ("grid", "Cards"), ("list", "List"), ("timeline", "Timeline")])),
+        r(3, "Prayer times", "Style", "How today's times are shown", "times_style", list(&[("row", "Row"), ("grid", "Cards"), ("list", "List"), ("timeline", "Timeline"), ("sun", "Sun path"), ("arches", "Arches"), ("day", "Day bar"), ("focus", "Big and small")])),
         r(3, "Prayer times", "Show sunrise", "", "show_sunrise", Ctl::Switch),
         r(3, "Prayer times", "Highlight", "", "highlight", seg(&[("current", "Current prayer"), ("next", "Next prayer")])),
         r(3, "Prayer times", "Divider lines", "", "dividers", Ctl::Switch),
-        r(3, "System monitor", "Style", "CPU, memory, GPU, disk and network", "monitor_style", seg(&[("lines", "Lines"), ("bars", "Bars"), ("rings", "Rings"), ("text", "Compact"), ("off", "Off")])),
+        r(3, "System monitor", "Style", "CPU, memory, GPU, disk and network", "monitor_style", list(&[("lines", "Lines"), ("bars", "Bars"), ("blocks", "Blocks"), ("columns", "Columns"), ("rings", "Rings"), ("tags", "Filling tags"), ("text", "Compact"), ("off", "Off")])),
         r(4, "", "Wallpaper language", "Labels and prayer names", "lang", seg(&[("en", "English"), ("bn", "বাংলা"), ("ar", "العربية")])),
         r(4, "", "Arabic font", "", "font_ar", Ctl::Font('a')),
         r(4, "", "Arabic size", "Bigger is easier to read from a distance", "ar_size", Ctl::Slider(80, 140, "%")),
@@ -265,6 +275,89 @@ pub fn look(name: &str, s: &mut Settings) {
     }
     if name == "calm" {
         s.spacing = "together".into();
+    }
+}
+
+/// The matched looks: name, colour, and the settings each one brings. The picture, the text size,
+/// the language and the parts switched on under "Show on wallpaper" stay as they are.
+const MATCHED: [(&str, &str, &str); 9] = [
+    ("Classic", "#dfba73", r#"{"layout":"column","side":"right","behind":"shade","shade":70,"accent":"gold","clock_design":"classic","clock_font":"Fraunces","clock_style":"light","clock_size":100,"date_style":"hijri","info_style":"lines","times_style":"row","reminder_style":"classic","monitor_style":"lines","col_width":28}"#),
+    ("Sun path", "#f2c14e", r##"{"layout":"column","side":"left","behind":"shade","shade":70,"accent":"#F2C14E","clock_design":"classic","clock_font":"Outfit","clock_style":"thin","clock_size":105,"date_style":"moon","info_style":"strip","times_style":"sun","reminder_style":"accent","monitor_style":"text","col_width":30}"##),
+    ("Glass", "#66d1a3", r#"{"layout":"column","side":"right","behind":"glass","accent":"emerald","clock_design":"tiles","clock_font":"Manrope","clock_style":"light","clock_size":95,"date_style":"hijri","info_style":"cards","times_style":"grid","reminder_style":"classic","monitor_style":"bars","col_width":28}"#),
+    ("Centre stage", "#f2ede0", r#"{"layout":"centre","behind":"shade","shade":70,"accent":"pearl","clock_design":"classic","clock_font":"Cinzel","clock_style":"light","clock_size":115,"date_style":"hijri","info_style":"chips","times_style":"row","reminder_style":"marks","monitor_style":"off"}"#),
+    ("Quiet corner", "#f09eb3", r#"{"layout":"corner","side":"right","behind":"shade","shade":90,"accent":"rose","clock_design":"pill","clock_font":"Jost","clock_style":"light","clock_size":110,"date_style":"short","info_style":"lines","times_style":"list","reminder_style":"minimal","monitor_style":"off"}"#),
+    ("Desk bar", "#85c2f5", r#"{"layout":"bar","behind":"glass","accent":"sky","clock_design":"split","clock_font":"Sora","clock_style":"light","clock_size":110,"date_style":"line","info_style":"lines","times_style":"timeline","reminder_style":"classic","monitor_style":"text"}"#),
+    ("Mosque arch", "#e2b45c", r##"{"layout":"column","side":"right","behind":"shade","shade":70,"accent":"#E2B45C","clock_design":"arch","clock_font":"Fraunces","clock_style":"light","clock_size":95,"date_style":"hijri","info_style":"panel","times_style":"arches","reminder_style":"medal","monitor_style":"off","col_width":28}"##),
+    ("Dashboard", "#4fd0c0", r##"{"layout":"column","side":"right","behind":"glass","accent":"#4FD0C0","clock_design":"ring","clock_font":"Manrope","clock_style":"light","clock_size":90,"date_style":"moon","info_style":"rows","times_style":"day","reminder_style":"classic","monitor_style":"columns","col_width":28}"##),
+    ("Big and simple", "#f0a56b", r##"{"layout":"column","side":"left","behind":"shade","shade":70,"accent":"#F0A56B","clock_design":"flap","clock_font":"Outfit","clock_style":"bold","clock_size":100,"date_style":"short","info_style":"rows","times_style":"focus","reminder_style":"ruled","monitor_style":"tags","col_width":28}"##),
+];
+
+/// The settings with matched look `k` put on.
+fn matched(k: usize, s: &Settings) -> Settings {
+    let mut o = serde_json::to_value(s).unwrap_or(Value::Null);
+    let Ok(Value::Object(look)) = serde_json::from_str::<Value>(MATCHED[k].2) else { return s.clone() };
+    o["spacing"] = "spread".into();
+    if look["behind"] == "glass" {
+        for (key, v) in [("glass_tint", Value::from("dark")), ("glass_blur", 16.into()), ("corners", "round".into())] {
+            o[key] = v;
+        }
+    }
+    for (key, v) in look {
+        if key == "monitor_style" {
+            o["show_monitor"] = (v != "off").into();
+            if v == "off" {
+                continue;
+            }
+        }
+        o[key] = v;
+    }
+    serde_json::from_value(o).unwrap_or_else(|_| s.clone())
+}
+
+/// One choice made in a list or a row of buttons.
+fn choose(s: &Settings, key: &str, v: &str) -> Settings {
+    match key {
+        "look" => {
+            let mut n = s.clone();
+            look(v, &mut n);
+            n
+        }
+        "monitor_style" => {
+            let mut n = s.clone();
+            n.show_monitor = v != "off";
+            if v != "off" {
+                n.monitor_style = v.into();
+            }
+            n
+        }
+        _ => with(s, key, typed(&value(s, key), v)),
+    }
+}
+
+/// The choice a list or a row of buttons shows as picked.
+fn chosen(s: &Settings, key: &str) -> String {
+    match key {
+        "look" => look_now(s).to_string(),
+        "monitor_style" if !s.show_monitor => "off".to_string(),
+        _ => plain(&value(s, key)),
+    }
+}
+
+/// Whether a setting changes anything with the other choices made now.
+fn works(key: &str, s: &Settings) -> bool {
+    let l = s.layout.as_str();
+    match key {
+        "side" => matches!(l, "column" | "corner"),
+        "spacing" => matches!(l, "column" | "centre"),
+        "col_width" => l == "column",
+        "date_style" | "info_style" => l != "bar",
+        "glass_tint" | "glass_blur" | "corners" => s.behind == "glass",
+        "shade" => s.behind != "none",
+        "dividers" => s.times_style == "row" || (s.times_style == "list" && l != "bar"),
+        "ar_align" => (matches!(l, "column" | "bar") || (l == "corner" && s.side == "left")) && s.lang != "ar" && !matches!(s.reminder_style.as_str(), "marks" | "frame" | "side" | "ruled" | "arch" | "medal"),
+        "clock_font" | "clock_style" => s.show_clock && s.clock_design != "dial",
+        "clock_design" | "clock_size" | "seconds" => s.show_clock,
+        _ => true,
     }
 }
 
@@ -507,6 +600,7 @@ enum Act {
     Switch(usize),
     Slider(usize),
     Chip(usize, usize),
+    Matched(usize),
     /// The gallery: a tile and its tick (numbered as in `Ui::pics`), a filter, the two switches
     /// and the two buttons beside the big picture.
     Tile(usize),
@@ -851,7 +945,7 @@ impl Ui {
         let mut out: Vec<(String, Vec<usize>)> = vec![];
         for (i, r) in self.rows.iter().enumerate() {
             let show = if q.is_empty() { r.sec == self.section } else { r.title.to_lowercase().contains(&q) || r.hint.to_lowercase().contains(&q) };
-            if !show || (matches!(r.ctl, Ctl::Screens) && screens().0.len() < 2) {
+            if !show || !works(r.key, &current()) || (matches!(r.ctl, Ctl::Screens) && screens().0.len() < 2) {
                 continue;
             }
             let group = if q.is_empty() { r.group.to_string() } else { SECTIONS[r.sec].to_string() };
@@ -959,7 +1053,9 @@ impl Ui {
             Ctl::Font(_) => 80.0,
             Ctl::About => 172.0,
             Ctl::Screens => 66.0 + 112.0,
-            Ctl::Kinds | Ctl::Shows | Ctl::DateParts => (self.chip_lines(&self.chip_labels(i), 360.0).len() as f32 * 34.0 + 26.0).max(66.0),
+            Ctl::Matched => 66.0 + 3.0 * 46.0 + 8.0,
+            Ctl::Shows => 46.0 + self.chip_lines(&self.chip_labels(i), MR - MX - 32.0).len() as f32 * 34.0 + 10.0,
+            Ctl::Kinds | Ctl::DateParts => (self.chip_lines(&self.chip_labels(i), 360.0).len() as f32 * 34.0 + 26.0).max(66.0),
             _ if r.hint.is_empty() && !matches!(r.ctl, Ctl::City) => 56.0,
             _ => 66.0,
         }
@@ -1005,20 +1101,16 @@ impl Ui {
     fn row(&self, t: &ID2D1RenderTarget, th: &Theme, s: &Settings, i: usize, y: f32, h: f32) -> Result<()> {
         let r = &self.rows[i];
         let (l, right) = (MX + 16.0, MR - 16.0);
-        let band = h.min(if r.hint.is_empty() && !matches!(r.ctl, Ctl::City) { 56.0 } else { 66.0 });
+        let band = h.min(if matches!(r.ctl, Ctl::Shows) { 46.0 } else if r.hint.is_empty() && !matches!(r.ctl, Ctl::City) { 56.0 } else { 66.0 });
         let cy = y + band / 2.0;
         let cur = value(s, r.key);
         let ctl_left = match &r.ctl {
             Ctl::Seg(o) => {
-                let cur = match r.key {
-                    "look" => look_now(s).to_string(),
-                    "monitor_style" if !s.show_monitor => "off".to_string(),
-                    _ => plain(&cur),
-                };
-                self.seg(t, th, i, o, &cur, right, cy)?
+                self.seg(t, th, i, o, &chosen(s, r.key), right, cy)?
             }
             Ctl::Drop(o) => {
-                let label = o.iter().find(|x| x.0 == plain(&cur)).map(|x| x.1.as_str()).unwrap_or("");
+                let cur = chosen(s, r.key);
+                let label = o.iter().find(|x| x.0 == cur).map(|x| x.1.as_str()).unwrap_or("");
                 self.dropdown(t, th, i, label, 300.0, right, cy)?
             }
             Ctl::Font(c) => {
@@ -1034,6 +1126,21 @@ impl Ui {
                 self.slider(t, th, i, *lo, *hi, v, unit, right, cy)?
             }
             Ctl::Kinds | Ctl::Shows | Ctl::DateParts => self.chips(t, th, s, i, right, y, h)?,
+            Ctl::Matched => {
+                let w = (right - l - 16.0) / 3.0;
+                for (k, (name, col, _)) in MATCHED.iter().enumerate() {
+                    let (x, yy) = (l + (k % 3) as f32 * (w + 8.0), y + 62.0 + (k / 3) as f32 * 46.0);
+                    let r = rc(x, yy, x + w, yy + 38.0);
+                    let on = matched(k, s) == *s;
+                    let hot = self.hovered(Act::Matched(k));
+                    rr(t, r, 6.0, Some(if on { th.sel } else if hot { th.hover } else { th.ctl }), Some(if on { th.acc } else { th.ctlb }))?;
+                    let c = crate::render::parse_hex(col).unwrap_or([1.0; 3]);
+                    circle(t, x + 20.0, yy + 19.0, 6.5, Some(C { r: c[0], g: c[1], b: c[2], a: 1.0 }), Some((th.ctlb, 1.0)))?;
+                    self.text(t, name, &Fam::Ui, rc(x + 36.0, yy, x + w - 8.0, yy + 38.0), 13.5, if on { 600 } else { 400 }, th.ink, 0)?;
+                    self.hit(r, Act::Matched(k));
+                }
+                right
+            }
             Ctl::City => self.city_ctl(t, th, right, cy)?,
             Ctl::Gallery => {
                 self.gallery_seen.set(true);
@@ -1158,12 +1265,14 @@ impl Ui {
     #[allow(clippy::too_many_arguments)]
     fn chips(&self, t: &ID2D1RenderTarget, th: &Theme, s: &Settings, row: usize, right: f32, y: f32, h: f32) -> Result<f32> {
         let labels = self.chip_labels(row);
-        let lines = self.chip_lines(&labels, 360.0);
-        let mut yy = if lines.len() <= 1 { y + h / 2.0 - 14.0 } else { y + 13.0 };
+        // the long list gets the whole row, in tidy lines from the left
+        let wide = matches!(self.rows[row].ctl, Ctl::Shows);
+        let lines = self.chip_lines(&labels, if wide { MR - MX - 32.0 } else { 360.0 });
+        let mut yy = if wide { y + 44.0 } else if lines.len() <= 1 { y + h / 2.0 - 14.0 } else { y + 13.0 };
         let mut left = right;
         for ln in &lines {
             let total: f32 = ln.iter().map(|c| c.1).sum::<f32>() + 6.0 * (ln.len() as f32 - 1.0);
-            let mut x = right - total;
+            let mut x = if wide { MX + 16.0 } else { right - total };
             left = left.min(x);
             for &(k, w) in ln {
                 let on = match self.rows[row].ctl {
@@ -1183,7 +1292,7 @@ impl Ui {
             }
             yy += 34.0;
         }
-        Ok(left)
+        Ok(if wide { right } else { left })
     }
 
     fn city_ctl(&self, t: &ID2D1RenderTarget, th: &Theme, right: f32, cy: f32) -> Result<f32> {
@@ -1472,7 +1581,7 @@ impl Ui {
             }
             return self.cities.iter().map(|c| (c.0.clone(), false, None)).collect();
         }
-        let cur = plain(&value(s, self.rows[row].key));
+        let cur = chosen(s, self.rows[row].key);
         match &self.rows[row].ctl {
             Ctl::Drop(o) => o.iter().map(|(v, l)| (l.clone(), *v == cur, None)).collect(),
             Ctl::Font('c') => std::iter::once(("Same as the English font".to_string(), cur.is_empty(), None))
@@ -1956,19 +2065,8 @@ fn act(a: Act, r: R, x: f32, y: f32) {
                     k => (k - 1).to_string(),
                 };
                 apply(n);
-            } else if let Some(("monitor_style", v)) = opt {
-                let mut n = s.clone();
-                n.show_monitor = v != "off";
-                if v != "off" {
-                    n.monitor_style = v.into();
-                }
-                apply(n);
-            } else if let Some(("look", v)) = opt {
-                let mut n = s.clone();
-                look(v, &mut n);
-                apply(n);
             } else if let Some((key, v)) = opt {
-                apply(with(&s, key, typed(&value(&s, key), v)));
+                apply(choose(&s, key, v));
             }
         }
         Act::Drop(row) => {
@@ -2017,7 +2115,7 @@ fn act(a: Act, r: R, x: f32, y: f32) {
                         })
                     });
                     if let (Some(v), Some(key)) = (v, key_of(row)) {
-                        apply(with(&s, key, typed(&value(&s, key), &v)));
+                        apply(choose(&s, key, &v));
                     }
                 }
                 None => {}
@@ -2039,6 +2137,7 @@ fn act(a: Act, r: R, x: f32, y: f32) {
             drag_to(a, r, x, y);
             return;
         }
+        Act::Matched(k) => apply(matched(k, &s)),
         Act::Chip(row, k) => {
             let kinds = UI.with(|u| u.borrow().as_ref().map(|u| matches!(u.rows[row].ctl, Ctl::Kinds))).unwrap_or(false);
             let mut n = s.clone();
@@ -2343,6 +2442,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
             });
             let _ = EndPaint(hwnd, &ps);
+            // rows went away under a page scrolled to its end
+            UI.with(|u| {
+                if let Some(u) = u.borrow_mut().as_mut() {
+                    let max = (u.content_h.get() - WIN_H).max(0.0);
+                    if u.scroll > max {
+                        u.scroll = max;
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+            });
             place_edits();
             let s = current();
             if UI.with(|u| u.try_borrow().ok().and_then(|b| b.as_ref().map(|u| u.needs_pictures(&s)))).unwrap_or(false) {
@@ -2689,4 +2798,66 @@ pub fn snapshot(path: &str, section: usize, scroll: f32, clicks: &str) -> Result
     }
     settle();
     paint(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The choices a setting offers.
+    fn offers(key: &str) -> Vec<String> {
+        rows().iter().find(|r| r.key == key).map(|r| match &r.ctl {
+            Ctl::Drop(o) => o.iter().map(|x| x.0.clone()).collect(),
+            Ctl::Seg(o) => o.iter().map(|x| x.0.to_string()).collect(),
+            _ => vec![],
+        }).unwrap_or_default()
+    }
+
+    #[test]
+    fn matched_looks_only_use_choices_that_exist() {
+        let s = Settings::default();
+        for (name, _, look) in MATCHED {
+            let look: serde_json::Map<String, Value> = serde_json::from_str(look).expect(name);
+            for (key, v) in &look {
+                assert!(!value(&s, key).is_null(), "{name}: no setting {key}");
+                let o = offers(key);
+                assert!(o.is_empty() || o.contains(&plain(v)), "{name}: {key} has no {v}");
+            }
+            assert!(fonts_of('c').iter().any(|f| Value::from(f.name) == look["clock_font"]), "{name}: clock font");
+        }
+    }
+
+    #[test]
+    fn a_matched_look_shows_as_picked_and_keeps_the_picture() {
+        let s = Settings { scene: "quba".into(), text_size: 115, lang: "bn".into(), show_qibla: false, ..Settings::default() };
+        for k in 0..MATCHED.len() {
+            let n = matched(k, &s);
+            assert!(n != s, "{}", MATCHED[k].0);
+            assert!((n.scene.as_str(), n.text_size, n.lang.as_str(), n.show_qibla) == ("quba", 115, "bn", false));
+            for j in 0..MATCHED.len() {
+                assert_eq!(matched(j, &n) == n, j == k, "{} / {}", MATCHED[k].0, MATCHED[j].0);
+            }
+        }
+    }
+
+    #[test]
+    fn turning_the_monitor_off_keeps_its_style() {
+        let s = choose(&Settings::default(), "monitor_style", "tags");
+        assert_eq!(chosen(&s, "monitor_style"), "tags");
+        let off = choose(&s, "monitor_style", "off");
+        assert_eq!((chosen(&off, "monitor_style").as_str(), off.monitor_style.as_str()), ("off", "tags"));
+        assert_eq!(chosen(&choose(&off, "monitor_style", "tags"), "monitor_style"), "tags");
+    }
+
+    #[test]
+    fn settings_without_effect_are_hidden() {
+        let mut s = Settings { layout: "bar".into(), behind: "none".into(), show_clock: false, ..Settings::default() };
+        for key in ["side", "spacing", "col_width", "info_style", "shade", "glass_blur", "clock_font"] {
+            assert!(!works(key, &s), "{key}");
+        }
+        s = Settings { layout: "column".into(), behind: "glass".into(), ..Settings::default() };
+        for key in ["side", "spacing", "col_width", "info_style", "shade", "glass_blur", "clock_font", "layout"] {
+            assert!(works(key, &s), "{key}");
+        }
+    }
 }

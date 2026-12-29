@@ -64,6 +64,8 @@ pub struct Frame {
     pub meaning_bn: bool,
     pub source: String,
     pub times: Vec<(String, String, bool)>,
+    /// Minutes after midnight for each of `times`, always rising (Isha may pass midnight).
+    pub mins: Vec<f32>,
     pub light: Light,
     pub zoom: f32,
     pub monitor: Option<(Sample, [Vec<f32>; 5], [String; 5])>,
@@ -82,7 +84,7 @@ pub struct Frame {
 }
 
 /// How it looks (from settings).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Style {
     pub layout: String,
     pub side_left: bool,
@@ -113,12 +115,12 @@ pub struct Style {
     pub corner_r: f32,
     pub dividers: bool,
     pub show_clock: bool,
-    /// classic, split, stack, tiles, pill or dial
+    /// classic, split, stack, tiles, flap, pill, dial, ring or arch
     pub clock_design: String,
-    /// lines, chips, cards or strip
+    /// lines, chips, cards, panel, strip, rows or dials
     pub info_style: String,
     pub date_style: String,
-    /// classic, accent, frame, marks, chips, minimal, glass or side
+    /// classic, accent, frame, marks, chips, minimal, glass, side, ruled, arch or medal
     pub reminder_style: String,
     /// A drawing's soft panel behind the text: (place across it, colour, strength).
     pub veil: Option<&'static [(f32, &'static str, f32)]>,
@@ -199,6 +201,19 @@ pub struct Renderer {
     used_layouts: RefCell<HashSet<LayoutKey>>,
     /// The reminder on screen is long, so its Arabic and its meaning take turns.
     pub turning: Cell<bool>,
+    /// The reminder's meaning found no room: draw again with the two halves taking turns.
+    halves: Cell<bool>,
+    fits: RefCell<Fits>,
+}
+
+/// How far each screen's panel had to shrink. Kept until the look or the reminder changes, so a
+/// tick of the clock doesn't search again and nothing changes size between a reminder's pages.
+#[derive(Default)]
+struct Fits {
+    style: Option<Style>,
+    what: String,
+    /// The size of the screen without its taskbar, and how far it shrank.
+    by_screen: BTreeMap<usize, ((i32, i32), f32)>,
 }
 
 /// (font, size, weight, right-to-left, no wrapping)
@@ -267,15 +282,21 @@ impl ReminderShape {
             "minimal" => "minimal",
             "glass" => "glass",
             "side" => "side",
+            "ruled" => "ruled",
+            "arch" => "arch",
+            "medal" => "medal",
             _ => "classic",
         };
         let (pad_x, pad_y) = match style {
             "frame" => (2.0 * u, 1.6 * u),
             "glass" => (1.6 * u, 1.3 * u),
+            "ruled" => (0.6 * u, 1.7 * u),
+            "arch" => (2.2 * u, 3.0 * u),
+            "medal" => (0.0, 3.7 * u),
             _ => (0.0, 0.0),
         };
         let indent = if style == "accent" { 1.6 * u } else { 0.0 };
-        let align = if matches!(style, "frame" | "marks") { 1 } else { align };
+        let align = if matches!(style, "frame" | "marks" | "ruled" | "arch" | "medal") { 1 } else { align };
         ReminderShape {
             style,
             pad_x,
@@ -295,6 +316,94 @@ impl ReminderShape {
         let lead = if self.side_right { 0.0 } else { self.indent };
         let icon = if self.style == "accent" && role == Role::Label && !self.side_right { 1.3 * self.u } else { 0.0 };
         self.pad_x + lead + icon
+    }
+}
+
+/// `text` cut into `k` parts of about the same length, at spaces.
+fn pieces_of(text: &str, k: usize) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let total: usize = words.iter().map(|w| w.chars().count() + 1).sum();
+    // where each word ends, and whether the sentence pauses there
+    let mut ends = vec![];
+    let mut used = 0;
+    for w in &words {
+        used += w.chars().count() + 1;
+        ends.push((used, w.ends_with([',', '.', ';', ':', ')', '،', '؛', '।'])));
+    }
+    let mut out = vec![];
+    let mut from = 0;
+    for n in 1..=k {
+        let aim = total * n / k;
+        let near = |i: &usize| (ends[*i].0 as i64 - aim as i64).abs() + if ends[*i].1 { 0 } else { (total / k / 4) as i64 };
+        let to = if n == k { words.len() } else { (from..words.len()).min_by_key(near).map_or(words.len(), |i| i + 1) };
+        if to > from {
+            let more = if to < words.len() { " …" } else { "" };
+            out.push(format!("{}{more}", words[from..to].join(" ")));
+        }
+        from = to;
+    }
+    out
+}
+
+/// A mosque arch: straight sides, then a curve on each side up to a point.
+fn arch(factory: &ID2D1Factory, r: D2D_RECT_F, rise: f32) -> Result<ID2D1PathGeometry> {
+    unsafe {
+        let geo = factory.CreatePathGeometry()?;
+        let sink = geo.Open()?;
+        let mid = (r.left + r.right) / 2.0;
+        let half = (r.right - r.left) / 2.0;
+        let sy = r.top + rise;
+        sink.BeginFigure(v2(r.left, r.bottom), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(v2(r.left, sy));
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(r.left, r.top + rise * 0.42), point2: v2(mid - half * 0.36, r.top + rise * 0.24), point3: v2(mid, r.top) });
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(mid + half * 0.36, r.top + rise * 0.24), point2: v2(r.right, r.top + rise * 0.42), point3: v2(r.right, sy) });
+        sink.AddLine(v2(r.right, r.bottom));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geo)
+    }
+}
+
+/// A nought in the same writing as `text`, to pad a one-digit hour.
+fn zero_like(text: &str) -> char {
+    let first = text.chars().next().map_or(0x30, |c| c as u32);
+    [0x30, 0x9E6, 0x660, 0x6F0].into_iter().find(|z| (*z..*z + 10).contains(&first)).and_then(char::from_u32).unwrap_or('0')
+}
+
+/// Moves a drawing's parts to the right by `dx`.
+fn shift(items: &mut [ArtItem], dx: f32) {
+    for i in items {
+        match i {
+            ArtItem::Text(p) => p.x += dx,
+            ArtItem::Rect { r, .. } | ArtItem::Arch { r, .. } => {
+                r.left += dx;
+                r.right += dx;
+            }
+            ArtItem::Line { a, b, .. } => {
+                a.X += dx;
+                b.X += dx;
+            }
+            ArtItem::Circle { c, .. } | ArtItem::Arc { c, .. } | ArtItem::Moon { c, .. } => c.X += dx,
+        }
+    }
+}
+
+/// The eight-pointed star made of two squares.
+fn khatam(factory: &ID2D1Factory, cx: f32, cy: f32, r: f32) -> Result<ID2D1PathGeometry> {
+    unsafe {
+        let geo = factory.CreatePathGeometry()?;
+        let sink = geo.Open()?;
+        let pt = |k: usize| {
+            let a = k as f32 * std::f32::consts::PI / 8.0 - std::f32::consts::FRAC_PI_2;
+            let rr = if k % 2 == 0 { r } else { r * 0.765 };
+            v2(cx + rr * a.cos(), cy + rr * a.sin())
+        };
+        sink.BeginFigure(pt(0), D2D1_FIGURE_BEGIN_FILLED);
+        let rest: Vec<Vector2> = (1..16).map(pt).collect();
+        sink.AddLines(&rest);
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geo)
     }
 }
 
@@ -350,6 +459,7 @@ struct Art {
 }
 
 enum ArtItem {
+    Arch { r: D2D_RECT_F, rise: f32, fill: D2D1_COLOR_F, stroke: D2D1_COLOR_F, w: f32 },
     Text(Piece),
     Rect { r: D2D_RECT_F, radius: f32, fill: D2D1_COLOR_F, stroke: Option<D2D1_COLOR_F> },
     Line { a: Vector2, b: Vector2, w: f32, c: D2D1_COLOR_F },
@@ -424,6 +534,8 @@ impl Renderer {
                 used_formats: RefCell::new(HashSet::new()),
                 used_layouts: RefCell::new(HashSet::new()),
                 turning: Cell::new(false),
+                halves: Cell::new(false),
+                fits: RefCell::new(Fits::default()),
             })
         }
     }
@@ -518,8 +630,8 @@ impl Renderer {
         }
     }
 
-    /// The clock on one line that never wraps (the font shrinks to fit, down to half). The size is chosen from the widest possible time (every
-    /// digit an 8 or a 0, whichever is wider) and digits use equal-width figures, so the clock,
+    /// The clock on one line that never wraps (the font shrinks to fit, down to a third). The size is
+    /// chosen from the widest possible time and digits use equal-width figures, so the clock,
     /// am/pm and the lines around it stay still while the seconds tick.
     #[allow(clippy::too_many_arguments)]
     fn clock_line(&self, text: &str, which: char, size: f32, weight: DWRITE_FONT_WEIGHT, width: f32, align: u8, color: D2D1_COLOR_F, bold: usize) -> Result<(Piece, f32)> {
@@ -537,16 +649,19 @@ impl Renderer {
         };
         let swap = |d: char| text.chars().map(|c| if c.is_numeric() { d } else { c }).collect::<String>();
         let n = text.encode_utf16().count();
+        // Bangla and Arabic digits have no equal-width form in every font, so more are tried
+        let zero = zero_like(text) as u32;
+        let wide_digits: &[u32] = if zero == 0x30 { &[0, 8] } else { &[0, 2, 3, 4, 7, 8] };
         let mut s = size;
         loop {
             let f = self.format_wrap(which, s, weight, false, false)?;
             let mut widest = 0.0f32;
-            for d in ['0', '8'] {
+            for d in wide_digits.iter().filter_map(|k| char::from_u32(zero + k)) {
                 let p = self.fresh_piece(&swap(d), &f, width, align, 0.0, color)?;
                 tnum(&p, n)?;
                 widest = widest.max(self.width(&p)?);
             }
-            if widest <= width || s <= size * 0.5 {
+            if widest <= width || s <= size * 0.3 {
                 let p = self.fresh_piece(text, &f, width, align, 0.0, color)?;
                 tnum(&p, n)?;
                 return Ok((p, widest));
@@ -565,7 +680,7 @@ impl Renderer {
     /// A single line of text that does not wrap, with equal-width digits.
     #[allow(clippy::too_many_arguments)]
     fn label_piece(&self, text: &str, which: char, size: f32, weight: DWRITE_FONT_WEIGHT, rtl: bool, align: u8, width: f32, color: D2D1_COLOR_F) -> Result<Piece> {
-        let fmt = self.format_wrap(which, size, weight, rtl, false)?;
+        let fmt = self.format_wrap(which, if which == 'a' { size * 1.28 } else { size }, weight, rtl, false)?;
         let p = self.fresh_piece(text, &fmt, width.max(1.0), align, 0.0, color)?;
         unsafe {
             let ty = self.dwrite.CreateTypography()?;
@@ -578,7 +693,7 @@ impl Renderer {
     /// The clock drawn as stacked numbers, flip tiles, a pill or a dial. Every number that
     /// changes sits in a box of fixed size, so nothing moves while the seconds tick.
     #[allow(clippy::too_many_arguments)]
-    fn clock_art(&self, design: &str, hours: &str, minutes: &str, secs: Option<&str>, ampm: &str, time: [u32; 3], size: f32, weight: DWRITE_FONT_WEIGHT, width: f32, tone: [f32; 3], acc: D2D1_COLOR_F, u: f32) -> Result<Art> {
+    fn clock_art(&self, design: &str, hours: &str, minutes: &str, secs: Option<&str>, ampm: &str, time: [u32; 3], prog: f32, rtl: bool, size: f32, weight: DWRITE_FONT_WEIGHT, width: f32, tone: [f32; 3], acc: D2D1_COLOR_F, u: f32) -> Result<Art> {
         let [tr, tg, tb] = tone;
         let ink = |a: f32| rgba(tr, tg, tb, firm(tone, a));
         let mut items = vec![];
@@ -587,6 +702,7 @@ impl Renderer {
             p.y = y;
             ArtItem::Text(p)
         };
+        let whole = if minutes.is_empty() { hours.to_string() } else { format!("{hours}:{minutes}") };
         let (w, h) = match design {
             "stack" => {
                 // a big hour, with minutes, seconds and am/pm stacked beside it
@@ -614,7 +730,7 @@ impl Renderer {
             }
             "tiles" => {
                 // flip-clock tiles: hh : mm (: ss), one digit per tile
-                let hh: String = if hours.chars().count() < 2 { format!("{}{}", if hours.chars().all(|c| c.is_ascii_digit()) { '0' } else { '٠' }, hours) } else { hours.to_string() };
+                let hh = if hours.chars().count() < 2 { format!("{}{hours}", zero_like(hours)) } else { hours.to_string() };
                 let (tw, th) = (size * 0.52, size * 0.84);
                 let gap = size * 0.07;
                 let mut x = 0.0;
@@ -651,15 +767,22 @@ impl Renderer {
                     let ap = self.label_piece(ampm, 'e', size * 0.17, DWRITE_FONT_WEIGHT_LIGHT, false, 0, width, ink(0.75))?;
                     let ah = ap.h;
                     let aw = self.width(&ap)?;
-                    items.push(at(ap, x + 0.2 * u, th * 0.7 - ah));
-                    x += 0.2 * u + aw;
+                    if rtl {
+                        // read from the right: the tiles first, then am/pm on their left
+                        shift(&mut items, aw + 0.4 * u);
+                        items.push(at(ap, 0.0, th * 0.7 - ah));
+                        x -= gap;
+                    } else {
+                        items.push(at(ap, x + 0.2 * u, th * 0.7 - ah));
+                    }
+                    x += if rtl { 0.4 } else { 0.2 } * u + aw;
                 }
                 (x, th)
             }
             "pill" => {
                 // the time in a rounded capsule; a small ring fills with the seconds
                 let fs = size * 0.62;
-                let (tp, tw) = self.clock_line(&format!("{hours}:{minutes}"), 'c', fs, weight, width, 0, ink(1.0), 0)?;
+                let (tp, tw) = self.clock_line(&whole, 'c', fs, weight, width, 0, ink(1.0), 0)?;
                 let pad = fs * 0.5;
                 let hgt = tp.h * 1.08;
                 let mut x = pad;
@@ -679,12 +802,91 @@ impl Renderer {
                 if !ampm.is_empty() {
                     let ap = self.label_piece(ampm, 'e', fs * 0.28, DWRITE_FONT_WEIGHT_LIGHT, false, 0, width, ink(0.75))?;
                     let (ah, aw) = (ap.h, self.width(&ap)?);
-                    items.push(at(ap, x, hgt * 0.62 - ah / 2.0));
+                    if rtl {
+                        shift(&mut items, aw + fs * 0.25);
+                        items.push(at(ap, pad, hgt * 0.62 - ah / 2.0));
+                        x += fs * 0.05;
+                    } else {
+                        items.push(at(ap, x, hgt * 0.62 - ah / 2.0));
+                    }
                     x += aw;
                 }
                 let w = x + pad;
                 items.insert(0, ArtItem::Rect { r: rect(0.0, 0.0, w, hgt), radius: hgt / 2.0, fill: ink(0.08), stroke: Some(ink(0.15)) });
                 (w, hgt)
+            }
+            "ring" => {
+                // the time inside a ring that fills up until the next prayer
+                use std::f32::consts::{FRAC_PI_2, TAU};
+                let r = size * 0.92;
+                let lw = size * 0.055;
+                let c = v2(r + lw, r + lw);
+                items.push(ArtItem::Circle { c, r, fill: Some(ink(0.05)), stroke: Some((ink(0.16), lw)) });
+                let p = prog.clamp(0.004, 0.996);
+                items.push(ArtItem::Arc { c, r, a0: -FRAC_PI_2, a1: -FRAC_PI_2 + p * TAU, w: lw, col: acc });
+                let a = -FRAC_PI_2 + p * TAU;
+                items.push(ArtItem::Circle { c: v2(c.X + r * a.cos(), c.Y + r * a.sin()), r: lw * 1.15, fill: Some(acc), stroke: None });
+                let (tp, _) = self.clock_line(&whole, 'c', size * 0.56, weight, 2.0 * r - 4.0 * lw, 1, ink(1.0), 0)?;
+                let th = tp.h;
+                items.push(at(tp, c.X - r + 2.0 * lw, c.Y - th / 2.0));
+                let mut low = ampm.to_string();
+                if let Some(s) = secs {
+                    low = if low.is_empty() { s.to_string() } else { format!("{s}  {low}") };
+                }
+                let ap = self.label_piece(&low, 'e', size * 0.15, DWRITE_FONT_WEIGHT_NORMAL, false, 1, 2.0 * r, ink(0.75))?;
+                items.push(at(ap, c.X - r, c.Y + size * 0.36));
+                (2.0 * (r + lw), 2.0 * (r + lw))
+            }
+            "flap" => {
+                // two big flip cards, hours and minutes
+                let hh = if hours.chars().count() < 2 { format!("{}{hours}", zero_like(hours)) } else { hours.to_string() };
+                let (cw, ch, gap) = (size * 1.2, size * 1.12, size * 0.1);
+                let mut x = 0.0;
+                for text in [hh.as_str(), minutes] {
+                    items.push(ArtItem::Rect { r: rect(x, 0.0, x + cw, ch), radius: size * 0.14, fill: ink(0.10), stroke: Some(ink(0.16)) });
+                    items.push(ArtItem::Rect { r: rect(x, 0.0, x + cw, ch / 2.0), radius: size * 0.14, fill: ink(0.05), stroke: None });
+                    let p = self.label_piece(text, 'c', size * 0.8, weight, false, 1, cw, ink(1.0))?;
+                    let ph = p.h;
+                    items.push(at(p, x, (ch - ph) / 2.0));
+                    items.push(ArtItem::Line { a: v2(x, ch / 2.0), b: v2(x + cw, ch / 2.0), w: (0.1 * u).max(1.0), c: rgba(0.0, 0.0, 0.0, 0.35) });
+                    x += cw + gap;
+                }
+                let mut y = ch;
+                for text in [ampm, secs.unwrap_or("")] {
+                    if !text.is_empty() {
+                        let p = self.label_piece(text, 'e', size * 0.19, DWRITE_FONT_WEIGHT_NORMAL, false, 0, width, ink(0.75))?;
+                        y -= p.h;
+                        let px = if rtl { -0.3 * u - self.width(&p)? } else { x + 0.2 * u };
+                        items.push(at(p, px, y));
+                    }
+                }
+                if rtl {
+                    shift(&mut items, size * 0.32);
+                    x -= gap;
+                }
+                (x + size * 0.32, ch)
+            }
+            "arch" => {
+                // the time under a mosque arch, with a crescent hanging from its point
+                let (w, h) = (size * 2.05, size * 1.72);
+                let rise = size * 0.95;
+                let lw = (0.09 * u).max(1.0);
+                items.push(ArtItem::Arch { r: rect(lw, lw, w - lw, h), rise, fill: ink(0.07), stroke: rgba(acc.r, acc.g, acc.b, 0.85), w: lw * 1.4 });
+                let g = size * 0.1;
+                items.push(ArtItem::Arch { r: rect(g, g * 1.25, w - g, h - g * 0.8), rise: rise * 0.95, fill: ink(0.0), stroke: rgba(acc.r, acc.g, acc.b, 0.35), w: lw * 0.8 });
+                items.push(ArtItem::Line { a: v2(w / 2.0, g * 1.25), b: v2(w / 2.0, size * 0.34), w: lw * 0.8, c: rgba(acc.r, acc.g, acc.b, 0.5) });
+                items.push(ArtItem::Moon { c: v2(w / 2.0, size * 0.44), r: size * 0.1, day: 4, lit: acc, dark: rgba(acc.r, acc.g, acc.b, 0.18) });
+                let (tp, _) = self.clock_line(&whole, 'c', size * 0.68, weight, w - 4.0 * g, 1, ink(1.0), 0)?;
+                let th = tp.h;
+                let cy = size * 0.99;
+                items.push(at(tp, 2.0 * g, cy - th / 2.0));
+                let mut low = ampm.to_string();
+                if let Some(s) = secs {
+                    low = if low.is_empty() { s.to_string() } else { format!("{s}  {low}") };
+                }
+                let ap = self.label_piece(&low, 'e', size * 0.16, DWRITE_FONT_WEIGHT_NORMAL, false, 1, w, ink(0.75))?;
+                items.push(at(ap, 0.0, size * 1.34));
+                (w, h)
             }
             _ => {
                 // an analog dial
@@ -716,7 +918,7 @@ impl Renderer {
 
     /// Fasting, the next event and the Qibla as chips, cards or a strip.
     #[allow(clippy::too_many_arguments)]
-    fn info_art(&self, style: &str, f: &Frame, label: char, rtl: bool, width: f32, tone: [f32; 3], acc: D2D1_COLOR_F, u: f32) -> Result<Art> {
+    fn info_art(&self, style: &str, f: &Frame, label: char, rtl: bool, align: u8, width: f32, tone: [f32; 3], acc: D2D1_COLOR_F, u: f32) -> Result<Art> {
         let [tr, tg, tb] = tone;
         let ink = |a: f32| rgba(tr, tg, tb, firm(tone, a));
         let mut items = vec![];
@@ -768,6 +970,7 @@ impl Renderer {
                 // rounded tags in a row, wrapping when the column is narrow
                 let fs = 0.92 * u;
                 let (ch, gap, pad, ir) = (2.1 * u, 0.6 * u, 0.9 * u, 0.55 * u);
+                let mut tags = vec![];
                 let (mut x, mut y, mut maxw) = (0.0f32, 0.0f32, 0.0f32);
                 for t in tiles {
                     let text = match t.kind {
@@ -784,65 +987,211 @@ impl Renderer {
                         x = 0.0;
                         y += ch + gap;
                     }
-                    let (fill, stroke) = if t.accent { (rgba(acc.r, acc.g, acc.b, 0.12), rgba(acc.r, acc.g, acc.b, 0.45)) } else { (ink(0.08), ink(0.13)) };
-                    items.push(ArtItem::Rect { r: rect(x, y, x + cw, y + ch), radius: ch / 2.0, fill, stroke: Some(stroke) });
-                    icon(&mut items, t.kind, x + pad + ir, y + ch / 2.0, ir, col);
-                    let ph = p.h;
-                    items.push(at(p, x + pad + 2.0 * ir + 0.5 * u, y + (ch - ph) / 2.0));
+                    tags.push((t, p, x, y, cw));
                     x += cw + gap;
                     maxw = maxw.max(x - gap);
                 }
+                for (t, p, x, y, cw) in tags {
+                    let x = if rtl { maxw - x - cw } else { x };
+                    let col = if t.accent { acc } else { ink(1.0) };
+                    let (fill, stroke) = if t.accent { (rgba(acc.r, acc.g, acc.b, 0.12), rgba(acc.r, acc.g, acc.b, 0.45)) } else { (ink(0.08), ink(0.13)) };
+                    items.push(ArtItem::Rect { r: rect(x, y, x + cw, y + ch), radius: ch / 2.0, fill, stroke: Some(stroke) });
+                    icon(&mut items, t.kind, if rtl { x + cw - pad - ir } else { x + pad + ir }, y + ch / 2.0, ir, col);
+                    let ph = p.h;
+                    items.push(at(p, if rtl { x + pad } else { x + pad + 2.0 * ir + 0.5 * u }, y + (ch - ph) / 2.0));
+                }
                 (maxw, y + ch)
             }
-            "strip" => {
-                // one ruled row of values, like the prayer times
-                let n = tiles.len() as f32;
-                let cell = width / n;
-                let h = 3.6 * u;
-                items.push(ArtItem::Line { a: v2(0.0, 0.0), b: v2(width, 0.0), w: 1.0, c: ink(0.2) });
-                items.push(ArtItem::Line { a: v2(0.0, h), b: v2(width, h), w: 1.0, c: ink(0.2) });
-                for (k, t) in tiles.iter().enumerate() {
-                    let x = k as f32 * cell;
-                    if k > 0 {
-                        items.push(ArtItem::Line { a: v2(x, 0.55 * u), b: v2(x, h - 0.55 * u), w: 1.0, c: ink(0.2) });
+            "dials" => {
+                // round dials: the Qibla one is a compass, the others hold their value
+                let r = 2.75 * u;
+                let mut k = 1.0;
+                let mut ws: Vec<f32>;
+                loop {
+                    ws = vec![];
+                    for t in tiles {
+                        ws.push(self.width(&self.label_piece(&t.label, label, 0.8 * sm * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, 0, 90.0 * u, acc)?)?.max(2.0 * r) + 1.4 * u);
                     }
-                    let left = if k > 0 { x + 1.1 * u } else { x };
-                    let lp = self.label_piece(&t.label.to_uppercase(), label, 0.68 * sm * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, rtl, 0, cell, ink(0.6))?;
-                    let value = if t.kind == 1 { format!("{} {}", t.value, t.sub) } else { t.value.clone() };
-                    let vp = self.label_piece(&value, label, 1.3 * u, DWRITE_FONT_WEIGHT_LIGHT, rtl, 0, cell, if t.accent { acc } else { ink(1.0) })?;
-                    items.push(at(lp, left, 0.55 * u));
-                    items.push(at(vp, left, 1.55 * u));
+                    if ws.iter().sum::<f32>() <= width || k < 0.7 {
+                        break;
+                    }
+                    k -= 0.05;
                 }
-                (width, h)
+                let mut used: f32 = ws.iter().sum();
+                if align != 1 && tiles.len() > 2 {
+                    let more = (width + 1.4 * u - used) / ws.len() as f32;
+                    ws.iter_mut().for_each(|w| *w += more);
+                    used = ws.iter().sum();
+                }
+                let mut x = match align { 1 => 0.0, 2 => width - used + 0.7 * u, _ => -0.7 * u };
+                let full = if align == 1 { used } else { width };
+                let mut each: Vec<_> = tiles.iter().zip(&ws).collect();
+                if rtl {
+                    each.reverse();
+                }
+                for (t, w) in each {
+                    let c = v2(x + w / 2.0, r + 0.1 * u);
+                    let col = if t.accent { acc } else { ink(1.0) };
+                    items.push(ArtItem::Circle { c, r, fill: Some(ink(0.07)), stroke: Some((ink(0.25), 0.1 * u)) });
+                    if t.kind == 2 {
+                        for q in 0..24 {
+                            let a = (q as f32 * 15.0).to_radians();
+                            let big = q % 6 == 0;
+                            items.push(ArtItem::Line { a: v2(c.X + a.sin() * r * if big { 0.8 } else { 0.88 }, c.Y - a.cos() * r * if big { 0.8 } else { 0.88 }), b: v2(c.X + a.sin() * r * 0.94, c.Y - a.cos() * r * 0.94), w: if big { 0.1 } else { 0.05 } * u, c: ink(if big { 0.8 } else { 0.4 }) });
+                        }
+                        let a = qdeg.to_radians();
+                        items.push(ArtItem::Circle { c: v2(c.X + a.sin() * r, c.Y - a.cos() * r), r: 0.42 * u, fill: Some(acc), stroke: None });
+                    } else {
+                        let p = t.progress.unwrap_or(0.0).clamp(0.0, 0.996);
+                        if p > 0.0 {
+                            items.push(ArtItem::Arc { c, r, a0: -std::f32::consts::FRAC_PI_2, a1: -std::f32::consts::FRAC_PI_2 + p * std::f32::consts::TAU, w: 0.24 * u, col: acc });
+                        }
+                    }
+                    let mut fs = if t.kind == 2 { 1.25 } else { 1.7 } * u;
+                    let vp = loop {
+                        let p = self.label_piece(&t.value, label, fs, DWRITE_FONT_WEIGHT_NORMAL, false, 1, 2.0 * r, col)?;
+                        if self.width(&p)? <= 1.62 * r || fs < 0.8 * u {
+                            break p;
+                        }
+                        fs *= 0.94;
+                    };
+                    let vh = vp.h;
+                    items.push(at(vp, c.X - r, c.Y - vh / 2.0));
+                    let lp = self.label_piece(&t.label, label, 0.8 * sm * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, 1, *w, ink(0.9))?;
+                    items.push(at(lp, x, 2.0 * r + 0.55 * u));
+                    let sp = self.label_piece(&t.sub, label, 0.75 * sm * u * k, DWRITE_FONT_WEIGHT_NORMAL, false, 1, *w, ink(0.7))?;
+                    items.push(at(sp, x, 2.0 * r + 1.75 * u));
+                    x += w;
+                }
+                (full, 2.0 * r + 3.0 * u)
+            }
+            "rows" => {
+                // one line each: a round badge, the name, and the value at the far end
+                let rh = 2.5 * u;
+                let full = if align == 1 { width.min(26.0 * u) } else { width };
+                for (n, t) in tiles.iter().enumerate() {
+                    let y = n as f32 * rh;
+                    let col = if t.accent { acc } else { ink(1.0) };
+                    if n > 0 {
+                        items.push(ArtItem::Line { a: v2(0.0, y), b: v2(full, y), w: 1.0, c: ink(0.16) });
+                    }
+                    let bx = if rtl { full - 0.9 * u } else { 0.9 * u };
+                    items.push(ArtItem::Circle { c: v2(bx, y + rh / 2.0), r: 0.85 * u, fill: Some(rgba(acc.r, acc.g, acc.b, 0.18)), stroke: None });
+                    icon(&mut items, t.kind, bx, y + rh / 2.0, 0.45 * u, if t.accent { acc } else { ink(0.9) });
+                    let lp = self.label_piece(&t.label, label, 0.85 * sm * u, DWRITE_FONT_WEIGHT_NORMAL, rtl, if rtl { 2 } else { 0 }, full - 2.4 * u, ink(0.85))?;
+                    let lh = lp.h;
+                    items.push(at(lp, if rtl { 0.0 } else { 2.4 * u }, y + (rh - lh) / 2.0));
+                    let vp = self.label_piece(&format!("{} {}", t.value, t.sub), label, 1.05 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, rtl, if rtl { 0 } else { 2 }, full, col)?;
+                    let vh = vp.h;
+                    items.push(at(vp, 0.0, y + (rh - vh) / 2.0));
+                }
+                (full, tiles.len() as f32 * rh)
             }
             _ => {
-                // small cards side by side; the fasting one is wider and shows how much of the fast is done
-                let gap = 0.7 * u;
-                let weights: Vec<f32> = tiles.iter().map(|t| if matches!(t.kind, 0 | 3 | 4) { 1.35 } else { 1.0 }).collect();
-                let total: f32 = weights.iter().sum();
-                let unit = (width - gap * (tiles.len() as f32 - 1.0)) / total;
+                let joined = style == "panel";
+                // cards or a ruled strip: each one as wide as its own words need, sharing what is left;
+                // when even smaller print can't fit them side by side they take a second row
+                let strip = style == "strip";
+                let gap = if strip || joined { 0.0 } else { 0.7 * u };
                 let pad = 0.9 * u;
-                let h = 6.7 * u;
-                let mut x = 0.0;
-                for (t, wgt) in tiles.iter().zip(weights) {
-                    let cw = unit * wgt;
-                    items.push(ArtItem::Rect { r: rect(x, 0.0, x + cw, h), radius: 0.8 * u, fill: ink(0.07), stroke: Some(ink(0.13)) });
-                    icon(&mut items, t.kind, x + pad + 0.4 * u, pad + 0.45 * u, 0.42 * u, ink(0.75));
-                    let lp = self.label_piece(&t.label.to_uppercase(), label, 0.66 * sm * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, rtl, 0, cw - 2.0 * pad, ink(0.7))?;
-                    let lh = lp.h;
-                    items.push(at(lp, x + pad + 1.2 * u, pad + 0.45 * u - lh / 2.0));
-                    let vp = self.label_piece(&t.value, label, 1.55 * u, DWRITE_FONT_WEIGHT_LIGHT, rtl, 0, cw - 2.0 * pad, if t.accent { acc } else { ink(1.0) })?;
-                    items.push(at(vp, x + pad, pad + 1.15 * u));
-                    let sp = self.label_piece(&t.sub, label, 0.78 * sm * u, DWRITE_FONT_WEIGHT_NORMAL, rtl, 0, cw - 2.0 * pad, ink(0.75))?;
-                    items.push(at(sp, x + pad, pad + 3.15 * u));
-                    if let Some(pr) = t.progress {
-                        let (bx, by, bw) = (x + pad, h - pad * 0.75, cw - 2.0 * pad);
-                        items.push(ArtItem::Rect { r: rect(bx, by, bx + bw, by + 0.2 * u), radius: 0.1 * u, fill: ink(0.15), stroke: None });
-                        items.push(ArtItem::Rect { r: rect(bx, by, bx + bw * pr.clamp(0.0, 1.0), by + 0.2 * u), radius: 0.1 * u, fill: acc, stroke: None });
+                let val = |t: &crate::extras::Tile| if strip && t.kind == 1 { format!("{} {}", t.value, t.sub) } else { t.value.clone() };
+                let natural = |k: f32| -> Result<Vec<f32>> {
+                    let mut v = vec![];
+                    for t in tiles {
+                        let l = self.width(&self.label_piece(&t.label.to_uppercase(), label, 0.66 * sm * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, 0, 90.0 * u, acc)?)?;
+                        let b = self.width(&self.label_piece(&val(t), label, if strip { 1.3 } else { 1.55 } * u * k, DWRITE_FONT_WEIGHT_LIGHT, false, 0, 90.0 * u, acc)?)?;
+                        let s = if strip { 0.0 } else { self.width(&self.label_piece(&t.sub, label, 0.78 * sm * u * k, DWRITE_FONT_WEIGHT_NORMAL, false, 0, 90.0 * u, acc)?)? };
+                        v.push((l + if strip { 0.0 } else { 1.2 * u }).max(b).max(s) + 2.0 * pad);
                     }
-                    x += cw + gap;
+                    Ok(v)
+                };
+                let sum = |v: &[f32]| v.iter().sum::<f32>() + gap * (v.len() as f32 - 1.0);
+                let mut k = 1.0;
+                let mut ws = natural(k)?;
+                while sum(&ws) > width && k > 0.86 {
+                    k -= 0.05;
+                    ws = natural(k)?;
                 }
-                (width, h)
+                let lines: Vec<Vec<usize>> = if sum(&ws) <= width {
+                    vec![(0..tiles.len()).collect()]
+                } else {
+                    k = 1.0;
+                    ws = natural(k)?;
+                    (0..tiles.len()).collect::<Vec<_>>().chunks(2).map(|c| c.to_vec()).collect()
+                };
+                let full = if align == 1 { width.min(lines.iter().map(|l| l.iter().map(|&i| ws[i]).sum::<f32>() + gap * (l.len() as f32 - 1.0) + 2.4 * u * l.len() as f32).fold(0.0, f32::max)) } else { width };
+                let h = if strip { 3.7 * u } else if tiles.iter().any(|t| t.progress.is_some()) { 6.7 * u } else { 5.9 * u };
+                let vgap = if strip { 0.0 } else { 0.7 * u };
+                if strip {
+                    items.push(ArtItem::Line { a: v2(0.0, 0.0), b: v2(full, 0.0), w: 1.0, c: ink(0.2) });
+                }
+                for (row, l) in lines.iter().enumerate() {
+                    let y = row as f32 * (h + vgap);
+                    let more = (full - l.iter().map(|&i| ws[i]).sum::<f32>() - gap * (l.len() as f32 - 1.0)) / l.len() as f32;
+                    let mut x = 0.0;
+                    let mut l = l.clone();
+                    if rtl {
+                        l.reverse();
+                    }
+                    for (n, &i) in l.iter().enumerate() {
+                        let t = &tiles[i];
+                        let cw = ws[i] + more;
+                        // the strip's words start (or end) at the column's own edge
+                        let near = if strip && align == 0 && n == 0 { 0.0 } else { pad };
+                        let far = if strip && align == 2 && n + 1 == l.len() { 0.0 } else { pad };
+                        let (inl, inw) = (near, cw - near - far);
+                        if strip {
+                            items.push(ArtItem::Line { a: v2(x, y + h), b: v2(x + cw, y + h), w: 1.0, c: ink(0.2) });
+                            if n > 0 {
+                                items.push(ArtItem::Line { a: v2(x, y + 0.6 * u), b: v2(x, y + h - 0.6 * u), w: 1.0, c: ink(0.2) });
+                            }
+                        } else if joined {
+                            // one card for all, thin lines between the parts
+                            if n == 0 {
+                                items.push(ArtItem::Rect { r: rect(0.0, y, full, y + h), radius: 1.1 * u, fill: ink(0.08), stroke: Some(ink(0.14)) });
+                                items.push(ArtItem::Rect { r: rect(1.1 * u, y, full - 1.1 * u, y + 0.14 * u), radius: 0.0, fill: rgba(acc.r, acc.g, acc.b, 0.8), stroke: None });
+                            } else {
+                                items.push(ArtItem::Line { a: v2(x, y + 1.0 * u), b: v2(x, y + h - 1.0 * u), w: 1.0, c: ink(0.2) });
+                            }
+                        } else {
+                            items.push(ArtItem::Rect { r: rect(x, y, x + cw, y + h), radius: 0.8 * u, fill: ink(0.07), stroke: Some(ink(0.13)) });
+                        }
+                        // text follows the layout: from the left, centred, or from the right
+                        let place = |p: &Piece, extra: f32| -> Result<f32> {
+                            let free = inw - extra - self.width(p)?;
+                            Ok(match align { 1 => free / 2.0, 2 => free, _ => 0.0 })
+                        };
+                        let lead = if strip { 0.0 } else { 1.2 * u };
+                        let lp = self.label_piece(&t.label.to_uppercase(), label, 0.66 * sm * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD, rtl, 0, inw - lead, ink(0.7))?;
+                        let lx = x + inl + place(&lp, lead)?;
+                        let ly = if strip { 0.65 * u } else { pad };
+                        if !strip {
+                            let ix = if rtl { lx + self.width(&lp)? + lead - 0.4 * u } else { lx + 0.4 * u };
+                            icon(&mut items, t.kind, ix, y + ly + lp.h / 2.0, 0.42 * u, ink(0.75));
+                        }
+                        items.push(at(lp, if rtl { lx } else { lx + lead }, y + ly));
+                        let vp = self.label_piece(&val(t), label, if strip { 1.3 } else { 1.55 } * u * k, DWRITE_FONT_WEIGHT_LIGHT, rtl, 0, inw, if t.accent { acc } else { ink(1.0) })?;
+                        let vx = x + inl + place(&vp, 0.0)?;
+                        // the Arabic font stands taller in its line
+                        let up = if label != 'a' { 0.0 } else if strip { 0.15 * u } else { 0.4 * u };
+                        items.push(at(vp, vx, y + if strip { 1.6 * u } else { pad + 1.15 * u } - up));
+                        if !strip {
+                            let sp = self.label_piece(&t.sub, label, 0.78 * sm * u * k, DWRITE_FONT_WEIGHT_NORMAL, rtl, 0, inw, ink(0.75))?;
+                            let sx = x + inl + place(&sp, 0.0)?;
+                            items.push(at(sp, sx, y + pad + 3.05 * u));
+                            if let Some(pr) = t.progress {
+                                let (bx, by, bw) = (x + pad, y + h - pad * 0.75, cw - 2.0 * pad);
+                                items.push(ArtItem::Rect { r: rect(bx, by, bx + bw, by + 0.2 * u), radius: 0.1 * u, fill: ink(0.15), stroke: None });
+                                let done = bw * pr.clamp(0.0, 1.0);
+                                let bx = if rtl { bx + bw - done } else { bx };
+                                items.push(ArtItem::Rect { r: rect(bx, by, bx + done, by + 0.2 * u), radius: 0.1 * u, fill: acc, stroke: None });
+                            }
+                        }
+                        x += cw + gap;
+                    }
+                }
+                let n = lines.len() as f32;
+                (full, n * h + (n - 1.0) * vgap)
             }
         };
         Ok(Art { w, h, items })
@@ -862,6 +1211,11 @@ impl Renderer {
                         if let Some(s) = stroke {
                             t.DrawRoundedRectangle(&rr, &t.CreateSolidColorBrush(s, None)?, 1.0, None);
                         }
+                    }
+                    ArtItem::Arch { r, rise, fill, stroke, w } => {
+                        let g = arch(&self.factory, rect(r.left + ox, r.top + oy, r.right + ox, r.bottom + oy), *rise)?;
+                        t.FillGeometry(&g, &t.CreateSolidColorBrush(fill, None)?, None);
+                        t.DrawGeometry(&g, &t.CreateSolidColorBrush(stroke, None)?, *w, None);
                     }
                     ArtItem::Line { a, b, w, c } => t.DrawLine(mv(*a), mv(*b), &t.CreateSolidColorBrush(c, None)?, *w, None),
                     ArtItem::Circle { c, r, fill, stroke } => {
@@ -943,7 +1297,11 @@ impl Renderer {
                     t.DrawLine(v(x, top + 0.1 * u), v(x, bottom), &brush(acc)?, 0.18 * u, None);
                     if let Some(l) = find(Role::Label) {
                         let s = 0.95 * u;
-                        let ix = if sh.side_right { l.x + l.w + 0.35 * u } else { l.x - 1.3 * u };
+                        let ix = match sh.align {
+                            1 => l.x + (l.w - self.width(l)?) / 2.0 - 1.3 * u,
+                            _ if sh.side_right => l.x + l.w + 0.35 * u,
+                            _ => l.x - 1.3 * u,
+                        };
                         self.kind_icon(t, &f.kind_id, ix, l.y + (l.h - s) / 2.0, s, &brush(acc)?, u)?;
                     }
                 }
@@ -970,6 +1328,48 @@ impl Renderer {
                     let fill = brush(acc)?;
                     for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
                         t.FillGeometry(&star(&self.factory, x, y, 0.55 * u)?, &fill, None);
+                    }
+                }
+                "ruled" => {
+                    // two fine lines above and below, the heading sitting in the upper pair
+                    let (x0, x1) = (rem_x, rem_x + rem_w);
+                    let mid = (x0 + x1) / 2.0;
+                    let mut gap = 0.0;
+                    if let Some((_, l)) = extras.iter_mut().find(|(r, _)| *r == Role::Label) {
+                        gap = self.width(l)? / 2.0 + 1.0 * u;
+                        l.x = rem_x + sh.pad_x;
+                        l.y = top - l.h / 2.0;
+                    }
+                    let (strong, light) = (brush(tint(0.75))?, brush(tint(0.35))?);
+                    for (dy, b, w) in [(-0.16, &strong, 0.09), (0.16, &light, 0.05)] {
+                        t.DrawLine(v(x0, top + dy * u), v(mid - gap, top + dy * u), b, w * u, None);
+                        t.DrawLine(v(mid + gap, top + dy * u), v(x1, top + dy * u), b, w * u, None);
+                        t.DrawLine(v(x0, bottom - dy * u), v(x1, bottom - dy * u), b, w * u, None);
+                    }
+                    t.FillGeometry(&star(&self.factory, mid, bottom, 0.5 * u)?, &brush(acc)?, None);
+                }
+                "arch" => {
+                    // under a wide mosque arch
+                    let r = rect(rem_x + 0.1 * u, top, rem_x + rem_w - 0.1 * u, bottom);
+                    let g = arch(&self.factory, r, 4.2 * u)?;
+                    t.FillGeometry(&g, &brush(ink(if sh.behind_glass { 0.03 } else { 0.07 }))?, None);
+                    t.DrawGeometry(&g, &brush(tint(0.8))?, 0.12 * u, None);
+                    let q = rect(r.left + 0.55 * u, r.top + 0.7 * u, r.right - 0.55 * u, r.bottom - 0.55 * u);
+                    t.DrawGeometry(&arch(&self.factory, q, 4.0 * u)?, &brush(tint(0.32))?, 0.06 * u, None);
+                    t.FillGeometry(&star(&self.factory, (r.left + r.right) / 2.0, top + 1.9 * u, 0.42 * u)?, &brush(acc)?, None);
+                }
+                "medal" => {
+                    // a star badge with the kind's own sign, a fine line on each side of it
+                    let (cx, cy, r) = (rem_x + rem_w / 2.0, top + 1.7 * u, 1.65 * u);
+                    let g = khatam(&self.factory, cx, cy, r)?;
+                    t.FillGeometry(&g, &brush(tint(0.18))?, None);
+                    t.DrawGeometry(&g, &brush(tint(0.9))?, 0.09 * u, None);
+                    let s = 1.35 * u;
+                    self.kind_icon(t, &f.kind_id, cx - s / 2.0, cy - s / 2.0, s, &brush(acc)?, u)?;
+                    for d in [-1.0f32, 1.0] {
+                        let end = cx + d * rem_w * 0.44;
+                        t.DrawLine(v(cx + d * (r + 0.6 * u), cy), v(end, cy), &brush(tint(0.5))?, 0.07 * u, None);
+                        t.FillGeometry(&khatam(&self.factory, end, cy, 0.26 * u)?, &brush(acc)?, None);
                     }
                 }
                 "marks" => {
@@ -1121,6 +1521,21 @@ impl Renderer {
         let mut m = DWRITE_TEXT_METRICS::default();
         unsafe { p.layout.GetMetrics(&mut m)? };
         Ok(m.width)
+    }
+
+    /// One line, never wrapped: each form in turn, a little smaller if needed; the last is kept.
+    fn one_line(&self, forms: &[&str], size: f32, width: f32, align: u8, color: D2D1_COLOR_F) -> Result<Piece> {
+        let mut last = None;
+        for form in forms {
+            for k in [1.0, 0.94, 0.88, 0.82] {
+                let p = self.label_piece(form, 'e', size * k, DWRITE_FONT_WEIGHT_NORMAL, false, align, width, color)?;
+                if self.width(&p)? <= width {
+                    return Ok(p);
+                }
+                last = Some(p);
+            }
+        }
+        Ok(last.unwrap())
     }
 
     /// Like `piece`, but shrinks the font (down to 60%) until the text fits `max_h`, and as a
@@ -1292,9 +1707,22 @@ impl Renderer {
 
     /// The text: clock group, reminder group, prayer row and system strip.
     fn panel(&self, t: &ID2D1RenderTarget, mi: usize, m: RECT, f: &Frame, st: &Style) -> Result<()> {
+        let what = format!("{}|{}|{}|{}|{}|{}", f.source, f.arabic.len(), f.meaning.len(), f.tiles.len(), f.special.is_some(), f.monitor.is_some());
+        let start = {
+            let mut fits = self.fits.borrow_mut();
+            if fits.what != what || fits.style.as_ref() != Some(st) {
+                *fits = Fits { style: Some(st.clone()), what, by_screen: BTreeMap::new() };
+            }
+            fits.by_screen.get(&mi).filter(|x| x.0 == (m.right - m.left, m.bottom - m.top)).map_or(1.0, |x| x.1)
+        };
+        self.panel_fit(t, mi, m, f, st, start)
+    }
+
+    /// `fit`: below 1 when the chosen parts are too tall for this screen; everything shrinks together.
+    fn panel_fit(&self, t: &ID2D1RenderTarget, mi: usize, m: RECT, f: &Frame, st: &Style, fit: f32) -> Result<()> {
         let (x0, y0) = (m.left as f32, m.top as f32);
         let (w, h) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
-        let u = w.min(h * 16.0 / 9.0) / 100.0 * st.scale;
+        let u = w.min(h * 16.0 / 9.0) / 100.0 * st.scale * fit;
         let [tr, tg, tb] = st.tone;
         let white = rgba(tr, tg, tb, 1.0);
         let soft = rgba(tr, tg, tb, firm(st.tone, 0.76));
@@ -1330,27 +1758,30 @@ impl Renderer {
             return Ok(());
         }
 
+        let start = if st.rtl_labels { 2u8 } else { 0 }; // Arabic lines begin at the right
         // Column for each layout: left, right, alignment, top of the clock, bottom of the stack.
         let (col_l, col_r, align, top, bottom, clock_size) = match st.layout.as_str() {
             "centre" => (x0 + w * 0.25, x0 + w * 0.75, 1u8, y0 + h * 0.14, y0 + h - 3.6 * u, 9.6 * u),
             "corner" => {
                 let (l, r) = if st.side_left { (x0 + 3.6 * u, x0 + 33.0 * u) } else { (x0 + w - 33.0 * u, x0 + w - 3.6 * u) };
-                (l, r, if st.side_left { 0 } else { 2 }, 0.0, y0 + h - 3.4 * u, 5.6 * u)
+                (l, r, if st.side_left { start } else { 2 }, 0.0, y0 + h - 3.4 * u, 5.6 * u)
             }
-            "bar" => (x0 + 4.0 * u, x0 + w - 4.0 * u, 0, 0.0, y0 + h - 2.4 * u, 5.0 * u),
+            "bar" => (x0 + 4.0 * u, x0 + w - 4.0 * u, start, 0.0, y0 + h - 2.4 * u, 5.0 * u),
             _ => {
                 let cw = st.col_w;
                 let (l, r) = if st.side_left { (x0 + 3.2 * u, x0 + (3.2 + cw) * u) } else { (x0 + w - (3.2 + cw) * u, x0 + w - 3.2 * u) };
-                (l, r, 0, y0 + 3.2 * u, y0 + h - 3.2 * u, 8.4 * u)
+                (l, r, start, y0 + 3.2 * u, y0 + h - 3.2 * u, 8.4 * u)
             }
         };
         let cw = col_r - col_l;
 
         // In the bar the screen is split in three: clock | reminder | prayer row.
         // Glass cards add padding around each column, so they need wider gutters.
-        let (clock_x, clock_w) = if bar { (col_l, cw * 0.24) } else { (col_l, cw) };
-        let (rem_x, rem_w) = if bar { (col_l + cw * 0.29, cw * 0.39) } else { (col_l, cw) };
-        let (row_x, row_w) = if bar { (col_l + cw * 0.73, cw * 0.27) } else { (col_l, cw) };
+        // In Arabic the three swap ends: the clock on the right, the prayer row on the left.
+        let third = |from: f32, share: f32| (col_l + cw * if st.rtl_labels { 1.0 - from - share } else { from }, cw * share);
+        let (clock_x, clock_w) = if bar { third(0.0, 0.24) } else { (col_l, cw) };
+        let (rem_x, rem_w) = if bar { third(0.29, 0.39) } else { (col_l, cw) };
+        let (row_x, row_w) = if bar { third(0.73, 0.27) } else { (col_l, cw) };
 
         // ---- clock group ----
         let clock_font = 'c';
@@ -1369,18 +1800,30 @@ impl Renderer {
         let has_next = st.show_next && !f.next.is_empty();
         let design = st.clock_design.as_str();
         let (hours, minutes) = f.clock.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((f.clock.clone(), String::new()));
+        // the Ramadan countdown ("2h 10m") has no hours:minutes to put on separate cards
+        let design = if minutes.is_empty() && matches!(design, "split" | "stack" | "tiles" | "flap") { "classic" } else { design };
         let secs = f.seconds.as_ref().map(|s| s.trim_start_matches(':').to_string());
         let bold = if design == "split" { hours.encode_utf16().count() } else { 0 };
         // Arabic-Indic digits have no tabular feature in every font; the fixed size still holds.
         // Right-aligned, the am/pm sits after the clock, so the clock leaves room for it.
-        let ampm_room = if align == 2 && !f.ampm.is_empty() {
+        let ampm_room = if align != 1 && !f.ampm.is_empty() {
             self.width(&self.piece(&f.ampm, &self.labels(label, clock_size * 0.17, DWRITE_FONT_WEIGHT_LIGHT, false)?, 8.0 * u, 0, 0.0, soft)?)? + 0.9 * u
         } else {
             0.0
         };
         let (clock_piece, clock_full_w) = self.clock_line(&clock_text, clock_font, clock_size, clock_weight, clock_w - ampm_room, align, white, bold)?;
-        let art = if st.show_clock && matches!(design, "stack" | "tiles" | "pill" | "dial") {
-            Some(self.clock_art(design, &hours, &minutes, secs.as_deref(), &f.ampm, f.time, clock_size, clock_weight, clock_w, [tr, tg, tb], acc, u)?)
+        let art = if st.show_clock && matches!(design, "stack" | "tiles" | "pill" | "dial" | "ring" | "flap" | "arch") {
+            let make = |size: f32| self.clock_art(design, &hours, &minutes, secs.as_deref(), &f.ampm, f.time, f.progress, st.rtl_labels, size, clock_weight, clock_w, [tr, tg, tb], acc, u);
+            // never wider than the column
+            let (mut size, mut a) = (clock_size, make(clock_size)?);
+            for _ in 0..6 {
+                if a.w <= clock_w {
+                    break;
+                }
+                size *= (clock_w / a.w).min(0.95);
+                a = make(size)?;
+            }
+            Some(a)
         } else {
             None
         };
@@ -1431,22 +1874,36 @@ impl Renderer {
                 date_art = Some(a);
                 vec![(blank, 0.35 * u)]
             }
-            _ => vec![(self.piece(&caps(&f.meta), &self.labels(label, 0.95 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, st.rtl_labels)?, clock_w, align, spacing, faint)?, 0.2 * u)],
+            _ => {
+                let make = |k: f32, w: f32| self.piece(&caps(&f.meta), &self.labels(label, 0.95 * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD, st.rtl_labels)?, w, align, spacing, faint);
+                // a little smaller if that keeps it on one line
+                let mut k = 1.0;
+                for smaller in [1.0, 0.94, 0.88, 0.82] {
+                    if self.width(&make(smaller, 200.0 * u)?)? <= clock_w {
+                        k = smaller;
+                        break;
+                    }
+                }
+                vec![(make(k, clock_w)?, 0.2 * u)]
+            }
         };
         let date_n = tops.len();
+        if let (Some(_), Some(last)) = (&art, tops.last_mut()) {
+            last.1 += 0.75 * u;
+        }
         let clock_idx = st.show_clock.then_some(date_n);
         if st.show_clock {
             match &art {
                 // an empty piece that only holds the drawing's place
-                Some(a) => tops.push((self.blank(a.h, clock_w)?, 0.7 * u)),
-                None => tops.push((clock_piece, -0.4 * u)),
+                Some(a) => tops.push((self.blank(a.h, clock_w)?, 0.9 * u)),
+                None => tops.push((clock_piece, 0.1 * u)),
             }
         }
         // Extra lines under the countdown: fasting times, the next event and the Qibla.
         let small = if corner || bar { 0.85 * u } else { 0.95 * u };
         let mut extra: Vec<(Piece, bool)> = vec![]; // (piece, is the qibla line)
         let info_style = if bar || f.tiles.is_empty() { "lines" } else { st.info_style.as_str() };
-        let info = if info_style == "lines" { None } else { Some(self.info_art(info_style, f, label, st.rtl_labels, clock_w, [tr, tg, tb], acc, u)?) };
+        let info = if info_style == "lines" { None } else { Some(self.info_art(info_style, f, label, st.rtl_labels, align, clock_w, [tr, tg, tb], acc, u)?) };
         if info.is_none() {
             for t in f.tiles.iter().filter(|t| t.kind >= 3) {
                 extra.push((self.piece(&t.line, &self.labels(label, small * 1.05, DWRITE_FONT_WEIGHT_NORMAL, st.rtl_labels)?, clock_w, align, 0.0, acc)?, false));
@@ -1461,8 +1918,8 @@ impl Renderer {
             extra.push((self.piece(t, &self.labels(label, small, DWRITE_FONT_WEIGHT_NORMAL, st.rtl_labels)?, clock_w, align, 0.0, soft)?, false));
         }
         if let (None, Some((_, t))) = (&info, &f.qibla) {
-            // room on the left for the little compass
-            let indent = if align == 0 { 1.5 * u } else { 0.0 };
+            // room beside it for the little compass
+            let indent = if align == start { 1.5 * u } else { 0.0 };
             let mut p = self.piece(t, &self.labels(label, small, DWRITE_FONT_WEIGHT_NORMAL, st.rtl_labels)?, clock_w - indent, align, 0.0, soft)?;
             p.w += indent;
             extra.push((p, true));
@@ -1470,7 +1927,7 @@ impl Renderer {
         let next_idx = tops.len();
         if has_next {
             let size = if corner || bar { 1.15 * u } else { 1.35 * u } * if st.show_clock { 1.0 } else { 1.5 };
-            let below = if extra.is_empty() { 0.0 } else if matches!(st.progress_style.as_str(), "line" | "dots") { 1.3 * u } else { 0.5 * u };
+            let below = if extra.is_empty() { 0.0 } else if matches!(st.progress_style.as_str(), "line" | "dots") { if info.is_some() { 1.9 * u } else { 1.4 * u } } else if info.is_some() { 1.0 * u } else { 0.5 * u };
             tops.push((self.piece(&f.next, &self.labels(label, size, DWRITE_FONT_WEIGHT_LIGHT, st.rtl_labels)?, clock_w, align, 0.0, white)?, below));
         }
         let first_extra = tops.len();
@@ -1490,6 +1947,10 @@ impl Renderer {
                 "grid" => 7.4 * u,
                 "list" => 6.0 * 1.85 * u + 0.6 * u,
                 "timeline" => 5.0 * u,
+                "sun" => 8.6 * u,
+                "arches" => 7.2 * u,
+                "day" => 5.4 * u,
+                "focus" => 5.4 * u,
                 _ => 4.0 * u,
             }
         } else {
@@ -1497,7 +1958,9 @@ impl Renderer {
         };
         let strip_h = if f.monitor.is_some() {
             match st.monitor_style.as_str() {
-                "bars" => 3.0 * u,
+                "bars" | "blocks" => 3.0 * u,
+                "columns" => 3.0 * u,
+                "tags" => 4.5 * u,
                 "rings" => 6.2 * u,
                 "text" if bar => 1.4 * u,
                 "text" => 2.9 * u,
@@ -1511,24 +1974,54 @@ impl Renderer {
         // Arabic and meaning, then no special-day line, then no meaning. Nothing may overlap.
         let gaps = if st.behind == "glass" { 4.8 * u } else { 3.0 * u } + if row_h > 0.0 { 1.6 * u } else { 0.0 } + if strip_h > 0.0 { 1.4 * u } else { 0.0 };
         let clock_h: f32 = tops.iter().map(|(p, g)| p.h + g).sum();
-        let budget = if corner || bar { f32::MAX } else { (bottom - top) - clock_h - row_h - strip_h - gaps };
+        let ceiling = if corner { y0 + 3.2 * u } else { top };
+        let budget = if bar { f32::MAX } else { (bottom - ceiling) - clock_h - row_h - strip_h - gaps };
         let mut rems: Vec<(Piece, f32)> = vec![]; // (piece, gap below)
         let mut roles: Vec<Role> = vec![]; // what each of `rems` is, for the reminder styles
         let mut extras: Vec<(Role, Piece)> = vec![]; // text placed by hand (chips, side by side, framed label)
         // A long reminder would only fit in small print, so its Arabic and its meaning take turns.
-        let long = st.show_reminder && !bar && !f.arabic.is_empty() && !f.meaning.is_empty() && {
+        let halves = self.halves.take();
+        let long = st.show_reminder && !(f.arabic.is_empty() && f.meaning.is_empty()) && {
             let tw = ReminderShape::of(st, rem_w, align, u).text_w;
-            let ar = self.piece(&f.arabic, &self.format('a', 2.3 * u * st.ar_scale, DWRITE_FONT_WEIGHT_NORMAL, true)?, tw, 1, 0.0, white)?.h;
-            let en = self.piece(&f.meaning, &self.format(if f.meaning_bn { 'b' } else { 'e' }, 1.05 * u, DWRITE_FONT_WEIGHT_LIGHT, false)?, tw, 1, 0.0, soft)?.h;
-            ar > 9.0 * u || en > 5.0 * u || ar + en + 4.0 * u > budget
+            let ar = self.piece(&f.arabic, &self.format('a', 2.3 * u * st.ar_scale, DWRITE_FONT_WEIGHT_NORMAL, true)?, tw, 1, 0.0, white)?.h * if f.arabic.is_empty() { 0.0 } else { 1.0 };
+            let en = self.piece(&f.meaning, &self.format(if f.meaning_bn { 'b' } else { 'e' }, 1.05 * u, DWRITE_FONT_WEIGHT_LIGHT, false)?, tw, 1, 0.0, soft)?.h * if f.meaning.is_empty() { 0.0 } else { 1.0 };
+            halves || ar > if bar { 5.6 } else { 9.0 } * u || en > if bar { 3.6 } else { 5.0 } * u || ar + en + 4.0 * u > budget
         };
-        self.turning.set(self.turning.get() || long);
-        let part = if long { 1 + f.turn % 2 } else { 0 };
-        let arabic = if part == 2 { "" } else { f.arabic.as_str() };
-        let meaning = if part == 1 { "" } else { f.meaning.as_str() };
-        let source = if long { format!("{}   ·   {part} / 2", f.source) } else { f.source.clone() };
+        let mut pages: Vec<(u8, String)> = vec![];
+        if long {
+            let tw = ReminderShape::of(st, rem_w, align, u).text_w;
+            let most = if bar { 8.0 * u } else { (budget - 5.4 * u).clamp(3.0 * u, 13.0 * u) };
+            for (part, text, which, size, rtl) in [(1u8, &f.arabic, 'a', 2.3 * 1.2 * 0.72 * u * st.ar_scale, true), (2, &f.meaning, if f.meaning_bn { 'b' } else { 'e' }, 1.05 * u, false)] {
+                if text.is_empty() {
+                    continue;
+                }
+                let fmt = self.format(which, size, DWRITE_FONT_WEIGHT_NORMAL, rtl)?;
+                let mut k = 1;
+                loop {
+                    let v = pieces_of(text, k);
+                    let mut tall = 0.0f32;
+                    for s in &v {
+                        tall = tall.max(self.piece(s, &fmt, tw, 1, 0.0, white)?.h);
+                    }
+                    if tall <= most || k >= 6 {
+                        pages.extend(v.into_iter().map(|s| (part, s)));
+                        break;
+                    }
+                    k += 1;
+                }
+            }
+        }
+        let page = if long { f.turn as usize % pages.len() } else { 0 };
+        let part = if long { pages[page].0 } else { 0 };
+        let arabic = if part == 2 { "" } else if part == 1 { pages[page].1.as_str() } else { f.arabic.as_str() };
+        let meaning = if part == 1 { "" } else if part == 2 { pages[page].1.as_str() } else { f.meaning.as_str() };
+        let source = if pages.len() > 1 { format!("{}   ·   {} / {}", f.source, page + 1, pages.len()) } else { f.source.clone() };
         for level in 0..4 {
             rems.clear();
+            if level == 3 && part == 0 && st.show_reminder && !f.arabic.is_empty() && !f.meaning.is_empty() {
+                self.halves.set(true);
+                return self.panel_fit(t, mi, m, f, st, fit);
+            }
             let shrink = if level >= 1 { 0.65 } else { 1.0 };
             if st.show_special && level < 2 {
                 if let Some((text, reference)) = &f.special {
@@ -1556,7 +2049,7 @@ impl Renderer {
                 let label_sp = 0.1 * u * track * if st.caps { 1.0 } else { 0.0 };
                 match sh.style {
                     "minimal" | "chips" => {}
-                    "frame" => extras.push((Role::Label, self.piece(&caps(&f.kind), &label_fmt, tw, 1, label_sp, acc)?)),
+                    "frame" | "ruled" => extras.push((Role::Label, self.piece(&caps(&f.kind), &label_fmt, tw, 1, label_sp, acc)?)),
                     "accent" => push(&mut rems, &mut roles, self.piece(&caps(&f.kind), &label_fmt, tw - 1.3 * u, ta, label_sp, acc)?, 0.45 * u, Role::Label),
                     _ => push(&mut rems, &mut roles, self.piece(&caps(&f.kind), &label_fmt, tw, ta, label_sp, acc)?, 0.45 * u, Role::Label),
                 }
@@ -1593,12 +2086,12 @@ impl Renderer {
                     push(&mut rems, &mut roles, self.blank(h, tw)?, 0.5 * u, Role::Side);
                 } else {
                     if !arabic.is_empty() {
-                        let max = if bar { 5.2 * u } else if part == 1 { room(&rems, 13.0) / shrink } else { 7.5 * u } * shrink;
+                        let max = if bar { if part == 1 { 8.0 * u } else { 5.2 * u } } else if part == 1 { room(&rems, 13.0) / shrink } else { 7.5 * u } * shrink;
                         push(&mut rems, &mut roles, self.fitted(&ar_text, 'a', ar_size, DWRITE_FONT_WEIGHT_NORMAL, true, tw, max, ar_align, white)?, 0.45 * u, Role::Arabic);
                     }
                     if !meaning.is_empty() && (level < 3 || part == 2) {
                         let m_size = if part == 2 { 1.45 * u } else { m_size };
-                        let max = if bar { 3.2 * u } else if part == 2 { room(&rems, 12.0) / shrink } else { 5.0 * u } * shrink;
+                        let max = if bar { if part == 2 { 8.0 * u } else { 3.2 * u } } else if part == 2 { room(&rems, 12.0) / shrink } else { 5.0 * u } * shrink;
                         push(&mut rems, &mut roles, self.fitted(meaning, which, m_size, DWRITE_FONT_WEIGHT_LIGHT, false, tw, max, ta, m_color)?, 0.4 * u, Role::Meaning);
                     }
                 }
@@ -1615,7 +2108,7 @@ impl Renderer {
                     if let Some(last) = rems.last_mut() {
                         last.1 = 0.0;
                     }
-                    push(&mut rems, &mut roles, self.blank(sh.pad_y * 0.8, tw)?, 0.0, Role::Pad);
+                    push(&mut rems, &mut roles, self.blank(if sh.style == "medal" { 0.1 * u } else { sh.pad_y * 0.8 }, tw)?, if matches!(sh.style, "ruled" | "arch" | "frame") { 0.9 * u } else { 0.0 }, Role::Pad);
                 }
             }
             if rems.iter().map(|(p, g)| p.h + g).sum::<f32>() <= budget {
@@ -1657,10 +2150,25 @@ impl Renderer {
             (_, true) => 2.0 * u,
             _ => 3.0 * u,
         };
+        let mut band = 0.0;
+        let over = if corner { y0 + 2.8 * u > rem_top - group_gap - span } else { !bar && top + span + group_gap > rem_top + 1.0 };
+        // a page of a long reminder needs a few lines of room, whichever page is on now
+        let tight = long && !bar && budget < 8.4 * u;
+        if (over || tight) && fit > 0.66 {
+            return self.panel_fit(t, mi, m, f, st, fit * 0.96);
+        }
+        self.fits.borrow_mut().by_screen.insert(mi, ((m.right - m.left, m.bottom - m.top), fit));
+        self.turning.set(self.turning.get() || pages.len() > 1);
         let mut cy = if corner {
             rem_top - group_gap - span
         } else if bar {
-            rem_bottom - span
+            let rem_h = rem_bottom - rem_top;
+            band = span.max(rem_h).max(row_h);
+            for p in placed.iter_mut() {
+                p.y -= (band - rem_h) / 2.0;
+            }
+            row_y = rem_bottom - (band + row_h) / 2.0;
+            rem_bottom - (band + span) / 2.0
         } else {
             top
         };
@@ -1683,6 +2191,9 @@ impl Renderer {
         let mut clock_pieces: Vec<Piece> = vec![];
         for (k, (mut p, gap)) in tops.into_iter().enumerate() {
             p.x = clock_x;
+            if Some(k) == clock_idx && art.is_none() && st.rtl_labels && align == 2 {
+                p.x += ampm_room; // am/pm goes on the clock's left
+            }
             if Some(k) == qibla_idx && align == 0 {
                 p.x += 1.5 * u;
                 p.w -= 1.5 * u;
@@ -1710,14 +2221,17 @@ impl Renderer {
                         filler = Piece { layout: clock_pieces[0].layout.clone(), x: fx, y: ry, w: fw, h: bottom - ry, color: white };
                         lower.push(&filler);
                     }
+                    if let (true, Some(b)) = (bar, boxes.last_mut()) {
+                        (b.top, b.bottom) = (rem_bottom - band - pad, rem_bottom + pad);
+                    }
                     if bar {
                         // one card per column in the bar: the reminder, the prayer times, and the
                         // system strip across the whole width underneath
                         if let Some(r) = bounds(&placed.iter().collect::<Vec<_>>(), pad) {
-                            boxes.push(r);
+                            boxes.push(rect(r.left, rem_bottom - band - pad, r.right, rem_bottom + pad));
                         }
                         if row_h > 0.0 {
-                            boxes.push(rect(row_x - pad, row_y - pad, row_x + row_w + pad, row_y + row_h + pad));
+                            boxes.push(rect(row_x - pad, rem_bottom - band - pad, row_x + row_w + pad, rem_bottom + pad));
                         }
                         if strip_h > 0.0 {
                             boxes.push(rect(col_l - pad, strip_y - pad * 0.6, col_l + cw + pad, strip_y + strip_h + pad * 0.4));
@@ -1762,6 +2276,11 @@ impl Renderer {
                             _ => Veil::Right(side),
                         };
                         // 70% is the middle of the shade slider: the strength each picture was drawn for
+                        let light = 0.2126 * st.tone[0] + 0.7152 * st.tone[1] + 0.0722 * st.tone[2] < 0.5;
+                        if light {
+                            // dark words over a busy light pattern need a calmer ground
+                            self.veil(t, st, (x0, y0, w, h), match st.layout.as_str() { "bar" => Veil::Up((h - 28.0 * u) / h), "centre" => Veil::Both, "corner" => Veil::Corner((y0 + h - rem_top + 18.0 * u).max(40.0 * u) * 1.25), _ if st.side_left => Veil::Left(side), _ => Veil::Right(side) }, a * 1.5)?;
+                        }
                         self.veil(t, st, (x0, y0, w, h), place, 0.5 + a * 0.5 / 0.7)?;
                     }
                     // the panel of a light picture is all it needs
@@ -1875,13 +2394,15 @@ impl Renderer {
                 _ => c.x + cm.left,
             };
             let dr = dl + clock_full_w.max(cm.width);
+            let mut left = dl - u;
             if !f.ampm.is_empty() {
                 let mut ap = ampm;
-                ap.x = dr + 0.6 * u;
+                ap.x = if st.rtl_labels && align == 2 { dl - 0.6 * u - self.width(&ap)? } else { dr + 0.6 * u };
                 ap.y = c.y + c.h * 0.66 - ap.h;
+                left = left.min(ap.x - u);
                 draw(&ap)?;
             }
-            self.clock_rect.borrow_mut().insert(mi, RECT { left: (dl - u) as i32, top: c.y as i32, right: (dr + 7.0 * u) as i32, bottom: (c.y + c.h) as i32 });
+            self.clock_rect.borrow_mut().insert(mi, RECT { left: left as i32, top: c.y as i32, right: (dr + 7.0 * u) as i32, bottom: (c.y + c.h) as i32 });
             }
         }
         if has_next && st.progress_style != "off" {
@@ -1905,6 +2426,7 @@ impl Renderer {
                         let lit = (frac * count as f32).round() as usize;
                         for k in 0..count {
                             let e = D2D1_ELLIPSE { point: Vector2 { X: lx + step * (k as f32 + 0.5), Y: ly + 0.1 * u }, radiusX: 0.22 * u, radiusY: 0.22 * u };
+                            let k = if st.rtl_labels { count - 1 - k } else { k };
                             t.FillEllipse(&e, if k < lit { &fill } else { &track });
                         }
                     }
@@ -1913,7 +2435,7 @@ impl Renderer {
                         let mut m = DWRITE_TEXT_METRICS::default();
                         n.layout.GetMetrics(&mut m)?;
                         let r = 0.55 * u;
-                        let (cx, cy) = (n.x + m.left + m.width + 1.2 * u, n.y + n.h / 2.0);
+                        let (cx, cy) = (if align == 2 { n.x + m.left - 1.2 * u } else { n.x + m.left + m.width + 1.2 * u }, n.y + n.h / 2.0);
                         t.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r }, &track, 0.2 * u, None);
                         let v = frac.clamp(0.005, 0.999);
                         let a0 = -std::f32::consts::FRAC_PI_2;
@@ -1934,7 +2456,8 @@ impl Renderer {
                     }
                     _ => {
                         t.FillRectangle(&rect(lx, ly, lx + len, ly + 0.14 * u), &track);
-                        t.FillRectangle(&rect(lx, ly, lx + len * frac, ly + 0.14 * u), &fill);
+                        let from = if st.rtl_labels { lx + len * (1.0 - frac) } else { lx };
+                        t.FillRectangle(&rect(from, ly, from + len * frac, ly + 0.14 * u), &fill);
                     }
                 }
             }
@@ -1946,7 +2469,7 @@ impl Renderer {
                 let mut m = DWRITE_TEXT_METRICS::default();
                 p.layout.GetMetrics(&mut m)?;
                 let r = 0.5 * u;
-                let (cx, cy) = (p.x + m.left - 0.85 * u, p.y + p.h / 2.0);
+                let (cx, cy) = (if st.rtl_labels { p.x + m.left + m.width + 0.85 * u } else { p.x + m.left - 0.85 * u }, p.y + p.h / 2.0);
                 let ring = t.CreateSolidColorBrush(&rgba(st.tone[0], st.tone[1], st.tone[2], 0.45), None)?;
                 t.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r }, &ring, 0.09 * u, None);
                 let a = deg.to_radians();
@@ -1964,9 +2487,24 @@ impl Renderer {
         if row_h > 0.0 {
             let n = f.times.len();
             let order: Vec<usize> = if st.rtl_labels { (0..n).rev().collect() } else { (0..n).collect() };
-            let ta = if centre { 1 } else { 0 };
-            let lf = self.labels(label, 0.72 * sm * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
-            let vf = self.format('e', 1.15 * u, DWRITE_FONT_WEIGHT_LIGHT, false)?;
+            let ta = if centre { 1 } else { start };
+            // small enough that no name breaks onto a second line in its column
+            let mut lf = self.labels(label, 0.72 * sm * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
+            if !matches!(times_style, "grid" | "list" | "focus") {
+                for k in [0.94, 0.88, 0.82, 0.76, 0.7] {
+                    let mut widest = 0.0f32;
+                    for (name, _, _) in &f.times {
+                        widest = widest.max(self.width(&self.piece(name, &lf, 90.0 * u, 0, 0.0, soft)?)?);
+                    }
+                    if widest <= row_w / n as f32 - 0.25 * u {
+                        break;
+                    }
+                    lf = self.labels(label, 0.72 * sm * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
+                }
+            }
+            // the Arabic font writes Arabic digits; the English one would borrow thin ones
+            let num = |size: f32, weight: DWRITE_FONT_WEIGHT| if st.rtl_labels { self.format('a', size * 1.2, DWRITE_FONT_WEIGHT_NORMAL, false) } else { self.format('e', size, weight, false) };
+            let vf = num(1.15 * u, DWRITE_FONT_WEIGHT_LIGHT)?;
             let fill = |r: D2D_RECT_F, c: D2D1_COLOR_F, rad: f32| -> Result<()> {
                 unsafe { t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &t.CreateSolidColorBrush(&c, None)?) };
                 Ok(())
@@ -1977,16 +2515,16 @@ impl Renderer {
                     let (gx, gy) = (0.6 * u, 0.6 * u);
                     let cwid = (row_w - 2.0 * gx) / 3.0;
                     let ch = (row_h - gy) / 2.0;
-                    for (slot, &i) in order.iter().enumerate() {
-                        let (name, time, now) = &f.times[i];
-                        let x = row_x + (slot % 3) as f32 * (cwid + gx);
-                        let y = row_y + (slot / 3) as f32 * (ch + gy);
+                    for (i, (name, time, now)) in f.times.iter().enumerate() {
+                        let col = if st.rtl_labels { 2 - i % 3 } else { i % 3 };
+                        let x = row_x + col as f32 * (cwid + gx);
+                        let y = row_y + (i / 3) as f32 * (ch + gy);
                         fill(rect(x, y, x + cwid, y + ch), if *now { rgba(acc.r, acc.g, acc.b, 0.24) } else { rgba(st.tone[0], st.tone[1], st.tone[2], 0.07) }, 0.6 * u)?;
-                        let mut a = self.piece(name, &lf, cwid - 1.6 * u, 0, 0.0, if *now { acc } else { faint })?;
+                        let mut a = self.piece(name, &lf, cwid - 1.6 * u, start, 0.0, if *now { acc } else { faint })?;
                         a.x = x + 0.8 * u;
                         a.y = y + 0.55 * u;
                         draw(&a)?;
-                        let mut b = self.piece(time, &vf, cwid - 1.6 * u, 0, 0.0, if *now { white } else { soft })?;
+                        let mut b = self.piece(time, &vf, cwid - 1.6 * u, start, 0.0, if *now { white } else { soft })?;
                         b.x = x + 0.8 * u;
                         b.y = y + 1.55 * u;
                         draw(&b)?;
@@ -1996,7 +2534,7 @@ impl Renderer {
                     // one prayer per line: name on one side, time on the other
                     let lh = 1.85 * u;
                     let nf = self.labels(label, 0.95 * u, DWRITE_FONT_WEIGHT_NORMAL, st.rtl_labels)?;
-                    let tf = self.format('e', 1.0 * u, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+                    let tf = num(1.0 * u, DWRITE_FONT_WEIGHT_NORMAL)?;
                     for (k, i) in (0..n).enumerate() {
                         let (name, time, now) = &f.times[i];
                         let y = row_y + k as f32 * lh;
@@ -2016,6 +2554,186 @@ impl Renderer {
                         }
                     }
                 }
+                "arches" => {
+                    // six little arches; the current prayer's is lit
+                    let colw = row_w / n as f32;
+                    for (slot, &i) in order.iter().enumerate() {
+                        let (name, time, now) = &f.times[i];
+                        let x = row_x + slot as f32 * colw;
+                        let g = arch(&self.factory, rect(x + 0.2 * u, row_y + 0.1 * u, x + colw - 0.2 * u, row_y + 5.2 * u), 2.3 * u)?;
+                        let tone = |a: f32| rgba(st.tone[0], st.tone[1], st.tone[2], a);
+                        unsafe {
+                            t.FillGeometry(&g, &t.CreateSolidColorBrush(&if *now { rgba(acc.r, acc.g, acc.b, 0.34) } else { tone(0.07) }, None)?, None);
+                            t.DrawGeometry(&g, &t.CreateSolidColorBrush(&if *now { acc } else { tone(0.3) }, None)?, if *now { 0.13 } else { 0.07 } * u, None);
+                        }
+                        let mut b = self.piece(time, &vf, colw, 1, 0.0, if *now { white } else { soft })?;
+                        b.x = x;
+                        b.y = row_y + 2.75 * u;
+                        draw(&b)?;
+                        let mut a = self.piece(name, &lf, colw, 1, 0.0, if *now { acc } else { faint })?;
+                        a.x = x;
+                        a.y = row_y + 5.7 * u;
+                        draw(&a)?;
+                    }
+                }
+                "day" => {
+                    // the whole day as one bar, each part as long as it really is, with a pointer at now
+                    let mins = &f.mins;
+                    let mut nowm = (f.time[0] * 60 + f.time[1]) as f32;
+                    if nowm < mins[0] {
+                        nowm += 1440.0;
+                    }
+                    let px = |m: f32| {
+                        let q = (m - mins[0]) / 1440.0 * row_w;
+                        if st.rtl_labels { row_x + row_w - q } else { row_x + q }
+                    };
+                    // after sunrise no prayer is running, so that part is lit white
+                    let cur = (0..n).rev().find(|&i| nowm >= mins[i]).unwrap_or(0);
+                    for i in 0..n {
+                        let (a, b) = (px(mins[i]), px(if i + 1 < n { mins[i + 1] } else { mins[0] + 1440.0 }));
+                        let (a, b) = (a.min(b) + 0.08 * u, a.max(b) - 0.08 * u);
+                        fill(rect(a, row_y + 0.9 * u, b, row_y + 1.7 * u), if i == cur && !(n == 6 && i == 1) { acc } else { rgba(st.tone[0], st.tone[1], st.tone[2], if i == cur { 0.75 } else if i < cur { 0.42 } else { 0.18 }) }, 0.25 * u)?;
+                    }
+                    let nx = px(nowm);
+                    fill(rect(nx - 0.12 * u, row_y + 0.35 * u, nx + 0.12 * u, row_y + 2.25 * u), white, 0.12 * u)?;
+                    let colw = row_w / n as f32;
+                    for (slot, &i) in order.iter().enumerate() {
+                        let (name, time, now) = &f.times[i];
+                        let x = row_x + slot as f32 * colw;
+                        let mut a = self.piece(name, &lf, colw, ta, 0.0, if *now { acc } else { faint })?;
+                        a.x = x;
+                        a.y = row_y + 2.8 * u;
+                        draw(&a)?;
+                        let mut b = self.piece(time, &vf, colw, ta, 0.0, if *now { white } else { soft })?;
+                        b.x = x;
+                        b.y = row_y + 3.85 * u;
+                        draw(&b)?;
+                    }
+                }
+                "focus" => {
+                    // the marked prayer big, the others small beside it (mirrored in Arabic)
+                    let big = f.times.iter().position(|x| x.2).unwrap_or(0);
+                    let bw = 9.4 * u;
+                    let gap = 1.6 * u;
+                    let all = row_w.min(34.0 * u);
+                    let left = row_x + match ta { 1 => (row_w - all) / 2.0, 2 => row_w - all, _ => 0.0 };
+                    let end = 2 - start;
+                    let place = |x: f32, w: f32| left + if st.rtl_labels { all - x - w } else { x };
+                    let (name, time, _) = &f.times[big];
+                    let mut a = self.piece(name, &self.labels(label, 1.0 * sm * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?, bw, start, 0.0, acc)?;
+                    (a.x, a.y) = (place(0.0, bw), row_y);
+                    let ah = a.h;
+                    draw(&a)?;
+                    let mut b = self.piece(time, &num(3.1 * u, DWRITE_FONT_WEIGHT_LIGHT)?, bw, start, 0.0, white)?;
+                    (b.x, b.y) = (place(0.0, bw), row_y + ah - if st.rtl_labels { 1.3 } else { 0.1 } * u);
+                    draw(&b)?;
+                    let lx = place(bw, 1.0);
+                    fill(rect(lx, row_y + 0.2 * u, lx + 1.0, row_y + row_h - 0.2 * u), rgba(st.tone[0], st.tone[1], st.tone[2], 0.22), 0.0)?;
+                    let cw2 = (all - bw - gap - 1.4 * u) / 2.0;
+                    let lh = row_h / 3.0;
+                    // small enough that the longest name keeps clear of its time
+                    let mut nf = self.labels(label, 0.74 * sm * u, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+                    let mut tf = num(0.9 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+                    for k in [0.92, 0.84, 0.76, 0.68, 0.6] {
+                        let mut widest = 0.0f32;
+                        for (_, (name, time, _)) in f.times.iter().enumerate().filter(|(i, _)| *i != big) {
+                            let a = self.width(&self.piece(name, &nf, 90.0 * u, 0, 0.0, soft)?)?;
+                            widest = widest.max(a + self.width(&self.piece(time, &tf, 90.0 * u, 0, 0.0, soft)?)?);
+                        }
+                        if widest <= cw2 - 0.5 * u {
+                            break;
+                        }
+                        nf = self.labels(label, 0.74 * sm * u * k, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+                        tf = num(0.9 * u * k, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+                    }
+                    for (k, (_, (name, time, _))) in f.times.iter().enumerate().filter(|(i, _)| *i != big).enumerate() {
+                        let x = place(bw + gap + (k / 3) as f32 * (cw2 + 1.4 * u), cw2);
+                        let y = row_y + (k % 3) as f32 * lh;
+                        let mut a = self.piece(name, &nf, cw2, start, 0.0, soft)?;
+                        (a.x, a.y) = (x, y + (lh - a.h) / 2.0);
+                        draw(&a)?;
+                        let mut b = self.piece(time, &tf, cw2, end, 0.0, soft)?;
+                        (b.x, b.y) = (x, y + (lh - b.h) / 2.0);
+                        draw(&b)?;
+                    }
+                }
+                "sun" => {
+                    // the day as a curve: under the horizon at Fajr and Isha, highest at Dhuhr;
+                    // the sun (a moon at night) sits where the day is now
+                    let colw = row_w / n as f32;
+                    let ys: &[f32] = if n == 6 { &[-0.34, 0.0, 1.0, 0.62, 0.0, -0.34] } else { &[-0.34, 1.0, 0.62, 0.0, -0.34] };
+                    let (hy, amp) = (row_y + 4.1 * u, 3.3 * u);
+                    let val = |p: f32| {
+                        let i = (p.floor() as usize).min(n - 2);
+                        let q = p - i as f32;
+                        let g = |k: i32| ys[k.clamp(0, n as i32 - 1) as usize];
+                        // flat at the top of the curve and at both ends, smooth in between
+                        let sl = |k: i32| if k <= 0 || k >= n as i32 - 1 { 0.35 * (g(k + 1) - g(k - 1)) } else if g(k) >= 1.0 { 0.0 } else { (g(k + 1) - g(k - 1)) / 2.0 };
+                        let (a, b, ma, mb) = (g(i as i32), g(i as i32 + 1), sl(i as i32), sl(i as i32 + 1));
+                        let (q2, q3) = (q * q, q * q * q);
+                        (2.0 * q3 - 3.0 * q2 + 1.0) * a + (q3 - 2.0 * q2 + q) * ma + (-2.0 * q3 + 3.0 * q2) * b + (q3 - q2) * mb
+                    };
+                    let px = |p: f32| if st.rtl_labels { row_x + row_w - (p + 0.5) * colw } else { row_x + (p + 0.5) * colw };
+                    let at = |p: f32| Vector2 { X: px(p), Y: hy - amp * val(p) };
+                    let mins = &f.mins;
+                    let last = n - 1;
+                    let mut nowm = (f.time[0] * 60 + f.time[1]) as f32;
+                    if nowm < mins[0] && nowm + 1440.0 < mins[last] {
+                        nowm += 1440.0; // after midnight, still before a late Isha
+                    }
+                    let day = nowm >= mins[0] && nowm < mins[last];
+                    let pos = if nowm >= mins[last] || nowm < mins[0] { if nowm < mins[0] { 0.0 } else { last as f32 } } else {
+                        let i = (0..last).rev().find(|&i| nowm >= mins[i]).unwrap_or(0);
+                        i as f32 + (nowm - mins[i]) / (mins[i + 1] - mins[i]).max(1.0)
+                    };
+                    let curve = |a: f32, b: f32, col: D2D1_COLOR_F, wd: f32| -> Result<()> {
+                        unsafe {
+                            let geo = self.factory.CreatePathGeometry()?;
+                            let sink = geo.Open()?;
+                            sink.BeginFigure(at(a), D2D1_FIGURE_BEGIN_HOLLOW);
+                            let k = 72;
+                            let pts: Vec<Vector2> = (1..=k).map(|i| at(a + (b - a) * i as f32 / k as f32)).collect();
+                            sink.AddLines(&pts);
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                            sink.Close()?;
+                            t.DrawGeometry(&geo, &t.CreateSolidColorBrush(&col, None)?, wd, None);
+                        }
+                        Ok(())
+                    };
+                    let tone = |a: f32| rgba(st.tone[0], st.tone[1], st.tone[2], a);
+                    fill(rect(row_x, hy - 0.5, row_x + row_w, hy + 0.5), tone(0.28), 0.0)?;
+                    curve(0.0, last as f32, tone(0.38), 0.12 * u)?;
+                    if pos > 0.0 {
+                        curve(0.0, pos, acc, 0.16 * u)?;
+                    }
+                    unsafe {
+                        let e = |c: Vector2, r: f32| D2D1_ELLIPSE { point: c, radiusX: r, radiusY: r };
+                        for i in 0..n {
+                            let done = i as f32 <= pos && nowm >= mins[0];
+                            t.FillEllipse(&e(at(i as f32), 0.24 * u), &t.CreateSolidColorBrush(&if done { acc } else { tone(0.75) }, None)?);
+                        }
+                        let c = at(pos);
+                        for (r, a) in [(1.25, 0.10), (0.95, 0.18)] {
+                            t.FillEllipse(&e(c, r * u), &t.CreateSolidColorBrush(&rgba(acc.r, acc.g, acc.b, a), None)?);
+                        }
+                        if day {
+                            t.FillEllipse(&e(c, 0.62 * u), &t.CreateSolidColorBrush(&acc, None)?);
+                        } else {
+                            t.DrawEllipse(&e(c, 0.55 * u), &t.CreateSolidColorBrush(&acc, None)?, 0.16 * u, None);
+                        }
+                    }
+                    for (i, (name, time, now)) in f.times.iter().enumerate() {
+                        let x = px(i as f32) - colw / 2.0;
+                        let mut a = self.piece(name, &lf, colw, 1, 0.0, if *now { acc } else { faint })?;
+                        a.x = x;
+                        a.y = row_y + 6.0 * u;
+                        draw(&a)?;
+                        let mut b = self.piece(time, &vf, colw, 1, 0.0, if *now { white } else { soft })?;
+                        b.x = x;
+                        b.y = row_y + 7.05 * u;
+                        draw(&b)?;
+                    }
+                }
                 "timeline" => {
                     // a line with a dot per prayer; the current one glows
                     let colw = row_w / n as f32;
@@ -2025,7 +2743,7 @@ impl Renderer {
                         let (name, time, now) = &f.times[i];
                         let x = row_x + slot as f32 * colw;
                         unsafe {
-                            let e = |r: f32| D2D1_ELLIPSE { point: Vector2 { X: x + 0.3 * u, Y: ly }, radiusX: r, radiusY: r };
+                            let e = |r: f32| D2D1_ELLIPSE { point: Vector2 { X: if st.rtl_labels { x + colw - 0.3 * u } else { x + 0.3 * u }, Y: ly }, radiusX: r, radiusY: r };
                             if *now {
                                 t.FillEllipse(&e(0.65 * u), &t.CreateSolidColorBrush(&rgba(acc.r, acc.g, acc.b, 0.3), None)?);
                                 t.FillEllipse(&e(0.32 * u), &t.CreateSolidColorBrush(&acc, None)?);
@@ -2033,11 +2751,11 @@ impl Renderer {
                                 t.FillEllipse(&e(0.26 * u), &t.CreateSolidColorBrush(&rgba(st.tone[0], st.tone[1], st.tone[2], 0.6), None)?);
                             }
                         }
-                        let mut a = self.piece(name, &lf, colw, 0, 0.0, if *now { acc } else { faint })?;
+                        let mut a = self.piece(name, &lf, colw, start, 0.0, if *now { acc } else { faint })?;
                         a.x = x;
                         a.y = ly + 1.0 * u;
                         draw(&a)?;
-                        let mut b = self.piece(time, &vf, colw, 0, 0.0, if *now { white } else { soft })?;
+                        let mut b = self.piece(time, &vf, colw, start, 0.0, if *now { white } else { soft })?;
                         b.x = x;
                         b.y = ly + 2.1 * u;
                         draw(&b)?;
@@ -2069,7 +2787,6 @@ impl Renderer {
             let (sx, sw) = (col_l, cw);
             let cell = sw / 5.0;
             let lf = self.format('e', 0.6 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
-            let vf = self.format('e', 0.84 * u, DWRITE_FONT_WEIGHT_NORMAL, false)?;
             let values = [
                 format!("{:.0}%", s.cpu * 100.0),
                 format!("{:.1} / {:.0} GB", s.mem_used_gb, s.mem_total_gb),
@@ -2140,20 +2857,73 @@ impl Renderer {
                         draw(&a)?;
                     }
                 }
+                "tags" => {
+                    // rounded tags that fill up as each part gets busier
+                    let (ch, g) = (1.95 * u, 0.6 * u);
+                    let half = (sw - g) / 2.0;
+                    let third = (sw - 2.0 * g) / 3.0;
+                    let places = [(0usize, 0.0, 0.0, third), (2, third + g, 0.0, third), (3, 2.0 * (third + g), 0.0, third), (1, 0.0, ch + g, half), (4, half + g, ch + g, half)];
+                    for (i, x, y, wd) in places {
+                        let (x, y) = (sx + x, strip_y + y);
+                        let rr = |w: f32| D2D1_ROUNDED_RECT { rect: rect(x, y, x + w, y + ch), radiusX: 0.55 * u, radiusY: 0.55 * u };
+                        unsafe {
+                            t.FillRoundedRectangle(&rr(wd), &t.CreateSolidColorBrush(&rgba(st.tone[0], st.tone[1], st.tone[2], 0.09), None)?);
+                            t.FillRoundedRectangle(&rr((wd * level[i]).max(1.1 * u)), &t.CreateSolidColorBrush(&rgba(acc.r, acc.g, acc.b, 0.38), None)?);
+                        }
+                        let mut a = self.piece(&labels[i], &lf, wd, 0, 0.04 * u, soft)?;
+                        (a.x, a.y) = (x + 0.7 * u, y + (ch - a.h) / 2.0);
+                        let room = wd - self.width(&a)? - 1.8 * u;
+                        draw(&a)?;
+                        let short = format!("↓{} ↑{}", crate::sysmon::rate_short(s.down), crate::sysmon::rate_short(s.up));
+                        let mut b = self.one_line(&[if i == 4 { &short } else { &values[i] }], 0.84 * u, room, 2, white)?;
+                        (b.x, b.y) = (x + wd - 0.7 * u - room, y + (ch - b.h) / 2.0);
+                        draw(&b)?;
+                    }
+                }
                 style => {
                     for i in 0..5 {
                         // the network cell holds two speeds, so it gets more room than the percentages
                         let share = [0.145, 0.245, 0.14, 0.14, 0.33];
                         let x = sx + sw * share[..i].iter().sum::<f32>();
                         let cell = sw * share[i];
+                        let col = style == "columns";
+                        let lead = if col { 0.95 * u } else { 0.0 };
                         let mut a = self.piece(&labels[i], &lf, cell, 0, 0.08 * u, faint)?;
-                        a.x = x;
-                        a.y = strip_y;
+                        a.x = x + lead;
+                        a.y = strip_y + if col { 0.35 * u } else { 0.0 };
                         draw(&a)?;
-                        let mut b = self.piece(&values[i], &vf, cell - 0.4 * u, 0, 0.0, soft)?;
-                        b.x = x;
-                        b.y = strip_y + 0.95 * u;
+                        // never onto a second line: smaller first, then the short form
+                        let pct = format!("{:.0}%", s.mem * 100.0);
+                        let short = format!("↓{} ↑{}", crate::sysmon::rate_short(s.down), crate::sysmon::rate_short(s.up));
+                        let forms: Vec<&str> = match i {
+                            1 if col => vec![&pct],
+                            4 => vec![&values[4], &short],
+                            _ => vec![&values[i]],
+                        };
+                        let mut b = self.one_line(&forms, 0.84 * u, cell - lead - 0.3 * u, 0, soft)?;
+                        b.x = x + lead;
+                        b.y = strip_y + if col { 1.35 } else { 0.95 } * u;
                         draw(&b)?;
+                        if col {
+                            // a standing bar that fills from the bottom
+                            unsafe {
+                                let q = |r: D2D_RECT_F| D2D1_ROUNDED_RECT { rect: r, radiusX: 0.2 * u, radiusY: 0.2 * u };
+                                let (y0, y1) = (strip_y + 0.1 * u, strip_y + 2.8 * u);
+                                t.FillRoundedRectangle(&q(rect(x, y0, x + 0.5 * u, y1)), &track);
+                                t.FillRoundedRectangle(&q(rect(x, y1 - (y1 - y0) * level[i].max(0.08), x + 0.5 * u, y1)), &line);
+                            }
+                            continue;
+                        }
+                        if style == "blocks" {
+                            // eight small blocks that light up one by one
+                            let bw = (cell - 1.4 * u + 0.2 * u) / 8.0;
+                            let lit = (level[i] * 8.0).ceil().max(1.0) as usize;
+                            for k in 0..8 {
+                                let bx = x + k as f32 * bw;
+                                unsafe { t.FillRectangle(&rect(bx, strip_y + 2.2 * u, bx + bw - 0.2 * u, strip_y + 2.85 * u), if k < lit { &line } else { &track }) };
+                            }
+                            continue;
+                        }
                         if style == "bars" {
                             // a fill bar for how busy it is
                             let (bx, by, bw) = (x, strip_y + 2.35 * u, cell - 1.4 * u);
@@ -2360,4 +3130,31 @@ fn stops(veil: &[(f32, &str, f32)], strength: f32) -> Vec<D2D1_GRADIENT_STOP> {
 fn firm(tone: [f32; 3], a: f32) -> f32 {
     let dark = tone[0] * 0.3 + tone[1] * 0.59 + tone[2] * 0.11 < 0.4;
     if dark && (0.5..1.0).contains(&a) { (a * 0.45 + 0.55).min(1.0) } else if (0.5..0.62).contains(&a) { 0.72 } else { a }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_text_is_cut_into_parts_without_losing_a_word() {
+        let text = "Allah does not burden a soul beyond that it can bear, and it will have what it has gained; Our Lord, do not take us to task if we forget or make a mistake.";
+        for k in 1..=6 {
+            let parts = pieces_of(text, k);
+            assert!(!parts.is_empty() && parts.len() <= k, "{k}: {parts:?}");
+            let back: Vec<String> = parts.iter().map(|p| p.trim_end_matches(" …").to_string()).collect();
+            assert_eq!(back.join(" "), text);
+        }
+        // more parts than words, and no words at all
+        assert!(pieces_of("one two", 6).iter().all(|p| !p.is_empty()));
+        assert!(pieces_of("", 2).len() <= 1);
+    }
+
+    #[test]
+    fn a_short_hour_is_padded_in_its_own_digits() {
+        assert_eq!(zero_like("3"), '0');
+        assert_eq!(zero_like("৩"), '০');
+        assert_eq!(zero_like("٣"), '٠');
+        assert_eq!(zero_like(""), '0');
+    }
 }

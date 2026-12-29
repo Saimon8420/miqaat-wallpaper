@@ -47,9 +47,9 @@ pub struct Settings {
     /// "together": clock, reminder and times as one centred block; "spread": clock at the top,
     /// the rest at the bottom.
     pub spacing: String,
-    /// Prayer times as a "row", "grid" (cards), "list" or "timeline".
+    /// Prayer times as a "row", "grid" (cards), "list", "timeline", "sun", "arches", "day" or "focus".
     pub times_style: String,
-    /// System monitor as "lines", "bars", "rings" or "text".
+    /// System monitor as "lines", "bars", "blocks", "columns", "rings", "tags" or "text".
     pub monitor_style: String,
     pub clock_style: String,
     pub arabic_digits: bool,
@@ -129,14 +129,15 @@ pub struct Settings {
     // 1.2.0: calligraphy scenes by themselves in Ramadan, on Eid and on Arafah
     pub occasions: bool,
     pub show_clock: bool,
-    /// classic, split (bold hours), stack, tiles, pill or dial
+    /// classic, split (bold hours), stack, tiles, flap, pill, dial, ring or arch
     pub clock_design: String,
-    /// How fasting, the next event and Qibla are shown: lines, chips, cards or strip
+    /// How fasting, the next event and Qibla are shown: lines, chips, cards, panel, strip, rows or dials
     pub info_style: String,
     /// The date line: line (one line), hijri (Hijri date first), moon (moon phase) or short
     pub date_style: String,
     // 1.5.0
-    /// How the reminder is laid out: classic, accent, frame, marks, chips, minimal, glass or side
+    /// How the reminder is laid out: classic, accent, frame, marks, chips, minimal, glass, side,
+    /// ruled, arch or medal
     pub reminder_style: String,
 }
 

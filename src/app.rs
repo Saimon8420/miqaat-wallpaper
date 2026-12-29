@@ -485,7 +485,8 @@ impl App {
             }
         }
         // Short: "Sun 8 Nov | 27 Jumada al-Awwal | Dhaka"
-        if self.s.date_style == "short" {
+        let short = self.s.date_style == "short" && self.s.layout != "bar";
+        if short {
             let mut parts = vec![];
             let mut first = vec![];
             if self.s.show_weekday {
@@ -510,29 +511,48 @@ impl App {
             }
             meta = parts;
         }
-        let meta_sep = if self.s.date_style == "short" { "  |  " } else { sep };
+        let meta_sep = if short { "  |  " } else { sep };
         let moon_day = h.map(|h| h.day);
 
         let (next, progress, rows);
+        let mut mins: Vec<f32> = vec![];
         let mut minutes = [300, 360, 720, 960, 1080, 1170];
         if let Some(d) = self.day(days) {
             minutes = d.minutes;
             let t = &d.minutes;
-            let (ni, at) = match t.iter().position(|&p| p > now) {
-                Some(i) => (i, t[i]),
-                None => (0, self.day(days + 1).map(|x| x.minutes[0]).unwrap_or(t[0]) + 1440),
+            // the same times, always rising: in the far north Isha comes after midnight, and
+            // before Fajr the night still belongs to the evening before
+            let mut rise = t.map(|m| m as i64);
+            for i in 1..6 {
+                if rise[i] < rise[i - 1] {
+                    rise[i] += 1440;
+                }
+            }
+            let at_now = if now < t[0] { now as i64 + 1440 } else { now as i64 };
+            let (ni, at) = match rise.iter().position(|&p| p > at_now) {
+                Some(i) => (i, rise[i]),
+                None if now < t[0] => (0, rise[0] + 1440),
+                None => (0, self.day(days + 1).map(|x| x.minutes[0] as i64).unwrap_or(rise[0]) + 1440),
             };
-            let prev = if ni == 0 { t[5] as i64 - if now >= t[5] { 0 } else { 1440 } } else { t[ni - 1] as i64 };
-            let span = (at as i64 - prev).max(1) as f32;
-            progress = (now as i64 - prev) as f32 / span;
-            let (at_t, at_ap) = self.fmt_time(at % 1440);
+            let prev = if ni == 0 { rise[5] } else { rise[ni - 1] };
+            let span = (at - prev).max(1) as f32;
+            progress = (at_now - prev) as f32 / span;
+            let (at, left) = ((at % 1440) as u32, (at - at_now) as u32);
+            let (at_t, at_ap) = self.fmt_time(at);
             let at_text = if at_ap.is_empty() { at_t } else { format!("{at_t} {at_ap}") };
-            next = crate::extras::countdown(l, &self.s.countdown, i18n::prayer(l, ni), at - now, &at_text);
-            let cur = (0..6).filter(|&i| i != 1 && t[i] <= now).last().unwrap_or(5);
-            let mark = if self.s.highlight == "next" { ni } else { cur };
+            next = crate::extras::countdown(l, &self.s.countdown, i18n::prayer(l, ni), left, &at_text);
+            let cur = (0..6).filter(|&i| i != 1 && rise[i] <= at_now).last().unwrap_or(5);
+            let mark = match ni {
+                _ if self.s.highlight != "next" => cur,
+                1 if !self.s.show_sunrise => 2,
+                _ => ni,
+            };
             rows = (0..6)
                 .filter(|&i| i != 1 || self.s.show_sunrise)
-                .map(|i| (i18n::prayer(l, i).to_string(), self.fmt_time(t[i]).0, i == mark))
+                .map(|i| {
+                    mins.push(rise[i] as f32);
+                    (i18n::prayer(l, i).to_string(), self.fmt_time(t[i]).0, i == mark)
+                })
                 .collect();
         } else {
             (progress, rows) = (0.0, vec![]);
@@ -620,7 +640,7 @@ impl App {
 
         // Ramadan: the time left to iftar (or, after midnight, to the end of suhoor) leads, and
         // the clock moves into the line under it.
-        let (mut clock, mut ampm, mut next, mut progress) = (clock, ampm, next, progress);
+        let (mut clock, mut ampm, mut next, mut progress, mut seconds) = (clock, ampm, next, progress, seconds);
         if self.s.ramadan_mode && h.map(|h| h.month) == Some(9) {
             if let Some(d) = self.day(days) {
                 let [suhoor, iftar] = d.fast.unwrap_or([d.minutes[0].saturating_sub(10), d.minutes[4]]);
@@ -639,6 +659,7 @@ impl App {
                     };
                     clock = crate::extras::duration(l, left);
                     ampm = String::new();
+                    seconds = None; // they count up, the countdown is in minutes
                     progress = if to == 0 { 1.0 - left as f32 / suhoor.max(1) as f32 } else { (now - suhoor) as f32 / (iftar - suhoor).max(1) as f32 };
                     tiles.retain(|t| t.kind != 0);
                     let i = l as usize;
@@ -662,8 +683,8 @@ impl App {
                 [i18n::phrase(l, "moment").to_string(), i18n::prayer(l, i).to_string(), format!("{at}{city}")]
             }),
             turn: match self.fake_now {
-                Some(s) => (s / 30 % 2) as u8,
-                None => ((times::utc_seconds() - self.reminder_at).max(0) / 30 % 2) as u8,
+                Some(s) => (s / 30 % 60) as u8,
+                None => ((times::utc_seconds() - self.reminder_at).max(0) / 30 % 60) as u8,
             },
             clock,
             ampm,
@@ -683,6 +704,7 @@ impl App {
             meaning_bn,
             source,
             times: rows,
+            mins,
             light,
             zoom,
             monitor,
@@ -820,10 +842,9 @@ impl App {
         let p = *self.monitors.get(i)?;
         let (w, h) = (p.right - p.left, p.bottom - p.top);
         Some(match self.s.layout.as_str() {
-            "centre" => p,
-            "bar" => RECT { top: p.bottom - h * 45 / 100, ..p },
-            "corner" if self.s.side == "left" => RECT { right: p.left + w * 45 / 100, top: p.top + h * 25 / 100, ..p },
-            "corner" => RECT { left: p.left + w * 55 / 100, top: p.top + h * 25 / 100, ..p },
+            // the soft shade of the corner grows with the reminder, past the middle of the screen
+            "centre" | "corner" => p,
+            "bar" => RECT { top: p.bottom - h * 70 / 100, ..p },
             _ if self.s.side == "left" => RECT { right: p.left + w * 62 / 100, ..p },
             _ => RECT { left: p.left + w * 38 / 100, ..p },
         })
@@ -920,5 +941,42 @@ mod tests {
         a.s.hijri_adjust = -1;
         let dec1 = times::days_from_civil(2026, 12, 1);
         assert_eq!(a.hijri(dec1), Some(Hijri { day: 29, month: 6, year: 1448 }));
+    }
+
+    /// The frame at an hour of a day with these times: (the marked prayer, the next line, progress, minutes).
+    fn at(minutes: [u32; 6], highlight: &str, sunrise: bool, now: u32) -> (String, String, f32, Vec<f32>) {
+        let mut a = App::new(Settings { highlight: highlight.into(), show_sunrise: sunrise, clock24: true, countdown: "in".into(), ..Settings::default() });
+        let mut m = month("dec", &[("2026-12-28", "18 Rajab 1448"), ("2026-12-29", "19 Rajab 1448"), ("2026-12-30", "20 Rajab 1448")]);
+        m.days.iter_mut().for_each(|d| d.minutes = minutes);
+        a.month = Some(m);
+        a.fake_day = Some(times::days_from_civil(2026, 12, 29));
+        a.fake_now = Some(now * 60);
+        let f = a.frame();
+        assert!((0.0..=1.0).contains(&f.progress), "{now}: {}", f.progress);
+        assert!(f.mins.windows(2).all(|w| w[0] < w[1]) && f.mins.len() == f.times.len());
+        (f.times.iter().find(|t| t.2).map(|t| t.0.clone()).unwrap_or_default(), f.next, f.progress, f.mins)
+    }
+
+    #[test]
+    fn the_marked_prayer_is_right_all_day() {
+        let day = [280, 355, 710, 950, 1065, 1140];
+        for (now, cur, next) in [(100, "Isha", "Fajr"), (300, "Fajr", "Sunrise"), (400, "Fajr", "Dhuhr"), (720, "Dhuhr", "Asr"), (1100, "Maghrib", "Isha"), (1300, "Isha", "Fajr")] {
+            assert_eq!(at(day, "current", true, now).0, cur, "{now}");
+            assert_eq!(at(day, "next", true, now).0, next, "{now}");
+            assert!(at(day, "current", true, now).1.starts_with(next), "{now}");
+        }
+        // with sunrise hidden the next prayer after Fajr is Dhuhr
+        assert_eq!(at(day, "next", false, 300).0, "Dhuhr");
+    }
+
+    #[test]
+    fn isha_after_midnight() {
+        let day = [160, 270, 780, 1080, 1290, 30];
+        for (now, cur, next) in [(10, "Maghrib", "Isha"), (60, "Isha", "Fajr"), (800, "Dhuhr", "Asr"), (1400, "Maghrib", "Isha")] {
+            let (mark, line, _, mins) = at(day, "current", true, now);
+            assert_eq!(mark, cur, "{now}");
+            assert!(line.starts_with(next), "{now}: {line}");
+            assert_eq!(mins[5], 1470.0);
+        }
     }
 }
