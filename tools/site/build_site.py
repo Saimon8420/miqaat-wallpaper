@@ -4,8 +4,10 @@
 """
 import io
 import json
+import os
 import pathlib
 import subprocess
+import tempfile
 
 from PIL import Image
 
@@ -36,19 +38,19 @@ ed("const SCENES={{SCENES}};", "const SCENES=" + json.dumps(out, ensure_ascii=Fa
 
 ed("<title>Proposal · Miqaat Live Wallpaper</title>",
    '<title>Miqaat Wallpaper · a calm prayer-time wallpaper for Windows</title>\n'
-   '<meta name="description" content="Free live wallpaper for Windows: prayer times, the next prayer, and one authentic reminder at a time with its source. Written in Rust, about 21 MB of memory.">\n'
+   '<meta name="description" content="Free live wallpaper for Windows: prayer times, the next prayer, and one authentic reminder at a time with its source. Written in Rust, about 28 MB of memory.">\n'
    '<link rel="icon" href="icon.png">')
 ed('<span class="eyebrow">Proposal · Desktop</span>', '<span class="eyebrow">Free · Windows 10 &amp; 11</span>')
 ed("<h1>Miqaat Live Wallpaper.<br>", "<h1>Miqaat Wallpaper.<br>")
 ed('Written in Rust to use almost no memory.</p>',
-   'Written in Rust; about 21 MB of memory.</p>\n'
+   'Written in Rust; about 28 MB of memory.</p>\n'
    f'  <div class="cta"><a class="dl" href="{DL}">Download for Windows<span>MiqaatWallpaper-Setup.exe · 37 MB</span></a>'
    f'<a class="gh" href="{GH}">Source on GitHub</a><a class="gh" href="#install">How to install</a></div>')
 ed("The settings above are live in this preview: city, method, Asr time and Hijri date fetch real times from the Miqaat API.",
    "This page is a live preview of the app: city, method, Asr time and Hijri date fetch real times from the Miqaat API. The real wallpaper draws the same thing natively, behind your desktop icons.")
 ed('<div class="cell b4"><div class="core"><span class="tag">Memory</span><div class="big">15–35<small> MB</small></div><p style="margin-top:10px">Target in Rust.',
-   '<div class="cell b4"><div class="core"><span class="tag">Memory</span><div class="big">~21<small> MB</small></div><p style="margin-top:10px">Measured on a two-monitor 1080p desktop.')
-ed('<div class="me">Rust (chosen)<span>~25 MB</span>', '<div class="me">Rust (this app)<span>~21 MB</span>')
+   '<div class="cell b4"><div class="core"><span class="tag">Memory</span><div class="big">~28<small> MB</small></div><p style="margin-top:10px">Measured on a two-monitor 1080p desktop.')
+ed('<div class="me">Rust (chosen)<span>~25 MB</span>', '<div class="me">Rust (this app)<span>~28 MB</span>')
 ed("No text will be typed from memory. The Quran comes from the Tanzil verified Uthmani text; hadith only from collections with their grading shown; adhkar from Hisn al-Muslim with references. Days whose special worship is disputed are not presented as worship days. Each dataset's licence is checked before use.",
    "No text was typed from memory: every word is pulled from published datasets by a build script, and only the references were chosen by hand. Hadith come only from collections with their grading shown; adhkar from Hisn al-Muslim with item numbers. Days whose special worship is disputed are not presented as worship days.")
 ed("<li><b>Quran:</b> the same source as your al-kitab app: the <i>holy-quran</i> library (MIT), Hafs text with English (Sahih International) and Bangla translations, all 6,236 verses</li>",
@@ -62,28 +64,50 @@ ed("<li>All of it is packed into one small offline file (about 3–5 MB), so not
 
 
 # Calligraphy gallery: real renders from the app itself (needs a release build in target/release).
-GALLERY = [("illuminated-page", "Illuminated page"), ("night-over-the-mosque", "Night over the mosque"), ("lanterns", "Lanterns"),
-           ("lamp-in-the-mihrab", "Lamp in the mihrab"), ("night-caravan", "Night caravan"), ("river-boat", "River boat"),
-           ("tone-on-tone-allah", "Tone on tone"), ("ramadan-night", "Ramadan night"), ("eid-morning", "Eid morning"),
-           ("day-of-arafah", "Day of Arafah"), ("eid-prayer-at-the-eidgah", "Eid al-Adha"), ("takbir-of-eid", "Takbir of Eid")]
-EXE = REPO / "target/release/MiqaatWallpaper.exe"
-(DOCS / "calligraphy").mkdir(parents=True, exist_ok=True)
+GALLERY = [("dusk-city", "City at dusk"), ("oasis", "Oasis at sunset"), ("moonlit-dunes", "Moonlit dunes"), ("above-clouds", "Above the clouds"),
+           ("monsoon", "Monsoon rain"), ("bengal-river", "River boats"), ("village-pond", "Village pond"), ("snow-night", "Snowy night"),
+           ("lamp-and-book", "Lamp and book"), ("gold-lines", "Gold lines"), ("illuminated-page", "Illuminated page"), ("eid-sky", "Eid evening")]
+LIVE = [("08:00", "Mosque on the lake, morning"), ("13:30", "At midday"), ("17:50", "At Maghrib"), ("23:40", "At night")]
+EXE = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target")) / "release/MiqaatWallpaper.exe"
+
+
+# Fresh settings, never the ones of a copy installed here. One folder for all, so the prayer times
+# are fetched once.
+DATA = tempfile.TemporaryDirectory()
+
+
+def shoot(png, at, scene, *sets):
+    """One frame of the app, with a short reminder that fits every style."""
+    app = pathlib.Path(DATA.name) / "Miqaat Wallpaper"
+    app.mkdir(exist_ok=True)
+    (app / "decks.json").write_text('{"turn":0,"decks":{"dhikr":[["Ar-Rahmaan 55:78"],0]}}', encoding="utf-8")
+    args = [str(EXE), "--snapshot", str(png), "--size", "1600x900", "--at", at]
+    for v in (f"scene={scene}", "rotate=keep", "show_monitor=false", "lang=en", "layout=column", "occasions=false", "prayer_moment=false",
+              "follow_time=false", 'kinds=["dhikr"]', *sets):
+        args += ["--set", v]
+    subprocess.run(args, check=True, env={**os.environ, "APPDATA": DATA.name})
+    if not list(app.glob("times-*.json")):
+        raise SystemExit("The prayer times did not load (the API allows only so many requests a minute). Try again shortly.")
+
+
 for sid, _ in GALLERY:
     png = DOCS / f"calligraphy/{sid}.png"
     if EXE.exists():
-        subprocess.run([str(EXE), "--snapshot", str(png), "--size", "1600x900", "--at", "13:12", "--set", f"scene=cal:{sid}",
-                        "--set", "rotate=keep", "--set", "seconds=false", "--set", "show_monitor=false", "--set", "lang=en",
-                        "--set", "layout=column", "--set", "side=right"], check=True)
+        shoot(png, "13:12", f"cal:{sid}", "seconds=false", "side=right")
         Image.open(png).convert("RGB").resize((960, 540), Image.LANCZOS).save(DOCS / f"calligraphy/{sid}.jpg", "JPEG", quality=80, optimize=True, progressive=True)
+        png.unlink()
+for k, (at, _) in enumerate(LIVE):
+    png = DOCS / f"calligraphy/live-{k}.png"
+    if EXE.exists():
+        shoot(png, at, "live:lake-mosque", "seconds=false", "side=right")
+        Image.open(png).convert("RGB").resize((960, 540), Image.LANCZOS).save(DOCS / f"calligraphy/live-{k}.jpg", "JPEG", quality=80, optimize=True, progressive=True)
         png.unlink()
 # Clock designs, rendered the same way.
 CLOCKS = [("classic", "Classic"), ("split", "Bold hours"), ("stack", "Stacked"), ("tiles", "Tiles"), ("pill", "Pill"), ("dial", "Dial")]
 for cid, _ in CLOCKS:
     png = DOCS / f"calligraphy/clock-{cid}.png"
     if EXE.exists():
-        subprocess.run([str(EXE), "--snapshot", str(png), "--size", "1600x900", "--at", "13:12:07", "--set", "scene=wadirum",
-                        "--set", "rotate=keep", "--set", "seconds=true", "--set", "show_monitor=false", "--set", "lang=en",
-                        "--set", "layout=column", "--set", "side=left", "--set", f"clock_design={cid}", "--set", "info_style=cards"], check=True)
+        shoot(png, "13:12:07", "wadirum", "seconds=true", "side=left", f"clock_design={cid}", "info_style=cards")
         Image.open(png).convert("RGB").crop((0, 0, 800, 450)).resize((640, 360), Image.LANCZOS).save(DOCS / f"calligraphy/clock-{cid}.jpg", "JPEG", quality=82, optimize=True, progressive=True)
         png.unlink()
 # Reminder styles, rendered the same way (crop: the reminder in the right-hand column).
@@ -92,24 +116,22 @@ REMINDERS = [("classic", "Classic"), ("accent", "Accent line"), ("frame", "Frame
 for rid, _ in REMINDERS:
     png = DOCS / f"calligraphy/reminder-{rid}.png"
     if EXE.exists():
-        subprocess.run([str(EXE), "--snapshot", str(png), "--size", "1600x900", "--at", "21:30", "--set", "scene=cal:night-caravan",
-                        "--set", "rotate=keep", "--set", "seconds=false", "--set", "show_monitor=false", "--set", "lang=en",
-                        "--set", "layout=column", "--set", "side=right", "--set", "follow_time=false", "--set", "special_days=false", "--set", "show_times=false",
-                        "--set", "kinds=[\"dhikr\"]", "--set", f"reminder_style={rid}"], check=True)
+        shoot(png, "21:30", "cal:moonlit-dunes", "seconds=false", "side=right", "special_days=false", "show_times=false", f"reminder_style={rid}")
         Image.open(png).convert("RGB").crop((960, 540, 1600, 900)).save(DOCS / f"calligraphy/reminder-{rid}.jpg", "JPEG", quality=84, optimize=True, progressive=True)
         png.unlink()
 reminders = "".join(f'<figure><img src="calligraphy/reminder-{rid}.jpg" alt="{name} reminder style" loading="lazy"><figcaption>{name}</figcaption></figure>' for rid, name in REMINDERS)
 clocks = "".join(f'<figure><img src="calligraphy/clock-{cid}.jpg" alt="{name} clock" loading="lazy"><figcaption>{name}</figcaption></figure>' for cid, name in CLOCKS)
 gallery = "".join(f'<figure><img src="calligraphy/{sid}.jpg" alt="{name}" loading="lazy"><figcaption>{name}</figcaption></figure>' for sid, name in GALLERY)
+live = "".join(f'<figure><img src="calligraphy/live-{k}.jpg" alt="{name}" loading="lazy"><figcaption>{name}</figcaption></figure>' for k, (_, name) in enumerate(LIVE))
 
 ed("""        <li>Turn it off and the wallpaper goes back to updating once a minute</li></ul></div></div>
     </div>""", """        <li>Turn it off and the wallpaper goes back to updating once a minute</li></ul></div></div>
-      <div class="cell b6"><div class="core"><span class="tag">Calligraphy</span><h3>21 scenes drawn by the app</h3><ul>
-        <li>An illuminated page, a night over an Ottoman mosque, dunes at dawn, lanterns, ink and seal, zellige, an oasis, a moonlit sea and more</li>
-        <li>Each with a phrase in bold Kufi lettering, its meaning and its source</li>
-        <li>Vector art, sharp on any screen; drawn once when the picture changes, no extra memory</li></ul></div></div>
+      <div class="cell b6"><div class="core"><span class="tag">Calligraphy</span><h3>27 scenes drawn by the app</h3><ul>
+        <li>A city at dusk, an oasis, a monsoon night, a Bengal river, zellige, an illuminated page and more</li>
+        <li>Hand-drawn calligraphy with its meaning, or the picture alone: one switch</li>
+        <li>Vector art, sharp on any screen; drawn once when the picture changes</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Ramadan &amp; Eid</span><h3>The right picture on the right day</h3><ul>
-        <li>Ramadan nights all month, Laylat al-Qadr in the last ten nights</li>
+        <li>The countdown to iftar or suhoor leads all month, with Laylat al-Qadr in the last ten nights</li>
         <li>Eid al-Fitr, the Day of Arafah and Eid al-Adha, by the Hijri date</li>
         <li>Then your own picture comes back by itself</li></ul></div></div>
       <div class="cell b8"><div class="core"><span class="tag">On the wallpaper</span><h3>A little more, when you want it</h3><ul>
@@ -120,7 +142,7 @@ ed("""        <li>Turn it off and the wallpaper goes back to updating once a min
       <div class="cell b6"><div class="core"><span class="tag">Reminder</span><h3>Eight reminder styles</h3><ul>
         <li>Classic, accent line, frame, verse marks, chips, minimal, glass card, or side by side</li>
         <li>871 reminders: 340 Quran verses, 215 duas, 64 dhikr, 224 hadith, 21 istighfar and durood, all with Bangla</li>
-        <li>About 21 MB of memory, and no redrawing while a window covers the wallpaper</li></ul></div></div>
+        <li>About 28 MB of memory, and no redrawing while a window covers the wallpaper</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Clock</span><h3>Six designs, or none</h3><ul>
         <li>Classic, bold hours, stacked, flip tiles, a pill with a seconds ring, or an analog dial</li>
         <li>Turn the clock off and the next prayer becomes the headline</li>
@@ -151,6 +173,11 @@ gallery_section = f'''  <section id="calligraphy">
     <span class="eyebrow">Calligraphy</span>
     <h2>Scenes the app draws itself.</h2>
     <div class="gal">{gallery}</div>
+  </section>
+  <section id="live">
+    <span class="eyebrow">Live places</span>
+    <h2>The sky follows your prayer times.</h2>
+    <div class="gal">{live}</div>
   </section>
   <section id="reminders">
     <span class="eyebrow">Reminder</span>
