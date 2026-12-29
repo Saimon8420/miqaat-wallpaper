@@ -201,11 +201,12 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
 .dl:hover{transform:translateY(-1px)}.dl:active{transform:scale(.98)}
 .gh{padding:12px 18px;border-radius:99px;color:var(--ink);text-decoration:none;font-size:14.5px;font-weight:500;background:rgba(22,20,15,.05)}
 .gh:hover{background:rgba(22,20,15,.09)}
-.steps a{color:var(--pri)}
+.steps a,a[href="#new"]{color:var(--pri)}
 .ask{display:flex;gap:24px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px;margin-top:30px}
 .gal figure{margin:0;padding:6px;border-radius:20px;background:rgba(22,20,15,.035);box-shadow:inset 0 0 0 1px rgba(22,20,15,.05)}
 .gal img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px}
+.shot{max-width:660px;margin-top:18px;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px rgba(22,20,15,.1)}.shot img{display:block;width:100%}
 .gal figcaption{font-size:13.5px;color:var(--ink2);padding:8px 6px 2px}
 </style>
 </head>
@@ -322,8 +323,15 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
       </div>
     </div>
   </div>
-  <p class="cap">This page is a live preview of the app: city, method, Asr time and Hijri date fetch real times from the Miqaat API. The real wallpaper draws the same thing natively, behind your desktop icons.</p>
+  <p class="cap">This page is a live preview of the main settings: city, method, Asr time and Hijri date fetch real times from the Miqaat API. The real wallpaper draws the same thing natively, behind your desktop icons, and has <a href="#new">more to choose from</a>.</p>
 
+  <section id="new">
+    <span class="eyebrow">New in 1.6</span>
+    <h2>For the prayer, the night and Ramadan.</h2>
+    <div class="gal"><figure><img src="calligraphy/new-moment.jpg" alt="Prayer moment: ten minutes of &quot;Allahu Akbar&quot; at each prayer time" loading="lazy"><figcaption>Prayer moment: ten minutes of &quot;Allahu Akbar&quot; at each prayer time</figcaption></figure><figure><img src="calligraphy/new-ramadan.jpg" alt="Ramadan mode: the time left to iftar leads" loading="lazy"><figcaption>Ramadan mode: the time left to iftar leads</figcaption></figure><figure><img src="calligraphy/new-third.jpg" alt="The last third of the night, and how long until Fajr" loading="lazy"><figcaption>The last third of the night, and how long until Fajr</figcaption></figure><figure><img src="calligraphy/new-nafl.jpg" alt="The short times with no nafl prayer" loading="lazy"><figcaption>The short times with no nafl prayer</figcaption></figure><figure><img src="calligraphy/new-calm.jpg" alt="Calm look: clock, next prayer and reminder" loading="lazy"><figcaption>Calm look: clock, next prayer and reminder</figcaption></figure><figure><img src="calligraphy/new-picture.jpg" alt="Picture only look" loading="lazy"><figcaption>Picture only look</figcaption></figure></div>
+    <h3 style="margin-top:46px">Every picture in one gallery</h3>
+    <div class="shot"><img src="calligraphy/new-gallery.jpg" alt="The picture gallery in Settings" loading="lazy"></div>
+  </section>
   <section>
     <span class="eyebrow">What it does</span>
     <h2>Quiet on the surface.<br>Exact underneath.</h2>
@@ -340,13 +348,14 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
         <li>The first ten days of Dhul Hijjah, the last ten nights of Ramadan, Eid, six days of Shawwal</li>
         <li>What to do, with its hadith, and a heads-up the day before</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">System monitor</span><h3>Your PC at a glance, optional</h3><ul>
-        <li>CPU, memory, GPU, disk and network in one quiet row with small history lines</li>
+        <li>CPU, memory, GPU, disk, and download and upload speed in one quiet row with small history lines</li>
         <li>Read straight from Windows; only that small strip is redrawn</li>
         <li>Turn it off and the wallpaper goes back to updating once a minute</li></ul></div></div>
-      <div class="cell b6"><div class="core"><span class="tag">Calligraphy</span><h3>27 scenes drawn by the app</h3><ul>
-        <li>A city at dusk, an oasis, a monsoon night, a Bengal river, zellige, an illuminated page and more</li>
+      <div class="cell b6"><div class="core"><span class="tag">Pictures</span><h3>51 pictures, or your own photo</h3><ul>
+        <li>20 photos, 27 drawn scenes and 4 live places whose sky follows your prayer times</li>
+        <li>Tick the ones you like in the gallery; they change every day or at each prayer</li>
         <li>Hand-drawn calligraphy with its meaning, or the picture alone: one switch</li>
-        <li>Vector art, sharp on any screen; drawn once when the picture changes</li></ul></div></div>
+        <li>Three ready-made looks: Full, Calm, or Picture only</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Ramadan &amp; Eid</span><h3>The right picture on the right day</h3><ul>
         <li>The countdown to iftar or suhoor leads all month, with Laylat al-Qadr in the last ten nights</li>
         <li>Eid al-Fitr, the Day of Arafah and Eid al-Adha, by the Hijri date</li>
@@ -354,21 +363,24 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
       <div class="cell b8"><div class="core"><span class="tag">On the wallpaper</span><h3>A little more, when you want it</h3><ul>
         <li>Suhoor and iftar times, with a countdown to iftar while you fast</li>
         <li>The Qibla direction for your city, and the days left until Ramadan and the two Eids</li>
+        <li>When not to pray nafl, and when the last third of the night starts</li>
         <li>A quiet notification a few minutes before each prayer, and before Jumu'ah</li>
+        <li>Rest your eyes: an optional reminder every 20 to 60 minutes</li>
         <li>69 fonts in Arabic, Bangla and English, and 18 ways to style the clock, date, text and cards</li></ul></div></div>
+      <div class="cell b4"><div class="core"><span class="tag">Updates</span><h3>Checks once a day</h3><p style="margin-top:12px">A small helper asks GitHub for a new version and closes again. You choose when to install, from the tray menu.</p></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Reminder</span><h3>Eight reminder styles</h3><ul>
         <li>Classic, accent line, frame, verse marks, chips, minimal, glass card, or side by side</li>
+        <li>A long dua takes turns with its meaning, so the letters stay large</li>
         <li>871 reminders: 340 Quran verses, 215 duas, 64 dhikr, 224 hadith, 21 istighfar and durood, all with Bangla</li>
         <li>About 28 MB of memory, and no redrawing while a window covers the wallpaper</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Clock</span><h3>Six designs, or none</h3><ul>
         <li>Classic, bold hours, stacked, flip tiles, a pill with a seconds ring, or an analog dial</li>
         <li>Turn the clock off and the next prayer becomes the headline</li>
         <li>With seconds on, only the seconds change; nothing else moves</li></ul></div></div>
-      <div class="cell b6"><div class="core"><span class="tag">At a glance</span><h3>Fasting, next event and Qibla</h3><ul>
+      <div class="cell b6" style="grid-column:1/-1"><div class="core"><span class="tag">At a glance</span><h3>Fasting, next event and Qibla</h3><ul>
         <li>As lines, chips, small cards or one ruled strip</li>
         <li>The iftar card shows how much of the fast is done</li>
         <li>Uses the empty space beside the countdown</li></ul></div></div>
-      <div class="cell b4"><div class="core"><span class="tag">Updates</span><h3>Checks once a day</h3><p style="margin-top:12px">A small helper asks GitHub for a new version and closes again. You choose when to install, from the tray menu.</p></div></div>
     </div>
     <div class="note"><b>Authenticity.</b> No text was typed from memory: every word is pulled from published datasets by a build script, and only the references were chosen by hand. Hadith come only from collections with their grading shown; adhkar from Hisn al-Muslim with item numbers. Days whose special worship is disputed are not presented as worship days.</div>
   </section>
@@ -378,9 +390,9 @@ h2{font-size:clamp(28px,3.6vw,44px);font-weight:300;letter-spacing:-.035em;line-
     <h2>Where the words come from,<br>and when things refresh.</h2>
     <div class="bento">
       <div class="cell b6"><div class="core"><span class="tag">Source</span><h3>A library that ships inside the app</h3><ul>
-        <li><b>Quran:</b> the <i>holy-quran</i> library (MIT): Hafs text with English (Sahih International) and Bangla translations; 237 short, complete verses chosen for a wallpaper</li>
+        <li><b>Quran:</b> the <i>holy-quran</i> library (MIT): Hafs text with English (Sahih International) and Bangla translations; 340 short, complete verses chosen for a wallpaper</li>
         <li><b>Hadith:</b> the free <i>hadith-api</i> (public domain) in Arabic, English and Bangla: 224 hadith from Bukhari, Muslim, Tirmidhi, Abu Dawud, Ibn Majah and an-Nawawi's Forty, each with its grading</li>
-        <li><b>Duas, dhikr, istighfar and durood:</b> 220 items from Hisn al-Muslim (Fortress of the Muslim), with the book's item number on each</li>
+        <li><b>Duas, dhikr, istighfar and durood:</b> from Hisn al-Muslim (Fortress of the Muslim) with the book's item number, and the Quran's own with the verse</li>
         <li>All of it is one 1 MB file built into the app, so reminders never need the internet</li></ul></div></div>
       <div class="cell b6"><div class="core"><span class="tag">Choosing</span><h3>How each reminder is picked</h3><ul>
         <li>Each kind (dua, dhikr, verse, hadith…) has its own shuffled deck, so nothing repeats until the whole deck has been shown</li>
