@@ -88,8 +88,8 @@ pub fn trim_memory() {
     }
 }
 
-/// After something big is freed (the Settings window): gives the heaps' free space back to
-/// Windows, then trims.
+/// After something big is freed (the Settings window, the last picture): gives the heaps' free space
+/// back to Windows, then trims.
 pub fn release_memory() {
     use windows::Win32::System::Memory::{GetProcessHeaps, HeapCompact, HEAP_NONE};
     unsafe {
@@ -697,8 +697,9 @@ unsafe extern "system" fn wall_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             BeginPaint(hwnd, &mut ps);
+            let mut rebuilt = false;
             let moved = with_app(|a| {
-                a.ensure_renderer();
+                rebuilt = a.ensure_renderer();
                 let f = a.frame();
                 let st = a.style();
                 match &a.renderer {
@@ -721,7 +722,10 @@ unsafe extern "system" fn wall_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = EndPaint(hwnd, &ps);
             arm_turns();
             let r = ps.rcPaint;
-            if (r.right - r.left) as i64 * (r.bottom - r.top) as i64 > 600_000 {
+            if rebuilt {
+                // the old picture is gone: give its space back, or it adds up over the days
+                release_memory();
+            } else if (r.right - r.left) as i64 * (r.bottom - r.top) as i64 > 600_000 {
                 trim_memory();
             }
             if let Some(rs) = moved {
