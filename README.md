@@ -4,7 +4,7 @@ A calm live wallpaper for Windows. Today's prayer times, the next prayer, and on
 
 **[Download for Windows](https://github.com/Saimon8420/miqaat-wallpaper/releases/latest/download/MiqaatWallpaper-Setup.exe)** · **[Live demo](https://saimon8420.github.io/miqaat-wallpaper/)** · [How to install](#install)
 
-![Miqaat Wallpaper on the desktop: the Kaaba, the clock, the next prayer, evening adhkar and today's prayer times](docs/screenshots/01-column-kaaba.jpg)
+![The Kaaba, with the clock, the next prayer, a reminder, today's prayer times and the system monitor](docs/screenshots/01-kaaba.jpg)
 
 ## Try it live
 
@@ -14,8 +14,9 @@ The **[live demo](https://saimon8420.github.io/miqaat-wallpaper/)** is an intera
 
 | | |
 |---|---|
-| ![Centre layout with the glass card at night, Hagia Sophia](docs/screenshots/02-centre-glass-night.jpg) | ![Bottom bar in Bangla with the system monitor, Córdoba](docs/screenshots/03-bar-bangla-monitor.jpg) |
-| ![Corner layout in Arabic at dawn, Wadi Rum](docs/screenshots/04-corner-arabic-dawn.jpg) | ![Morning adhkar at the Sixty Dome Mosque, Bagerhat](docs/screenshots/06-shat-gumbad-morning.jpg) |
+| ![Hand-drawn calligraphy over moonlit dunes](docs/screenshots/02-calligraphy.jpg) | ![A live place, a mosque on a lake at midday](docs/screenshots/03-live-place.jpg) |
+| ![The prayer moment at Maghrib](docs/screenshots/04-prayer-moment.jpg) | ![Ramadan mode, counting down to iftar](docs/screenshots/05-ramadan.jpg) |
+| ![Bottom bar in Bangla with the system monitor, Córdoba](docs/screenshots/06-bar-bangla.jpg) | ![Centre layout with the glass card at night, Hagia Sophia](docs/screenshots/07-centre-glass.jpg) |
 
 ## What it does
 
@@ -45,7 +46,7 @@ The **[live demo](https://saimon8420.github.io/miqaat-wallpaper/)** is an intera
 - **An optional system monitor** shows CPU, memory, GPU, disk, and download and upload speed.
 - **Light on your PC.** It pauses during games and full-screen video and saves power on battery. It works on several monitors and starts with Windows.
 
-![Before-sleep dua at night with the system monitor, Blue Mosque](docs/screenshots/05-night-system-monitor.jpg)
+![The picture gallery in Settings](docs/calligraphy/new-gallery.jpg)
 
 ## Install
 
