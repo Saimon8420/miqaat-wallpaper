@@ -813,6 +813,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d09b73ee83641d390ad7ffd9000f347b16eb128e437675b6ff277ea5c7fcf22c"
 dependencies = [
  "data-url",
+ "flate2",
  "imagesize",
  "kurbo",
  "log",

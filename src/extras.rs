@@ -130,7 +130,7 @@ pub fn jumuah(l: Lang, mins: u32) -> (String, String) {
 }
 
 /// One value for the info cards, chips and strip: what it is, the value, and a short note.
-/// `kind` 0 fasting, 1 the next event, 2 Qibla. `progress` 0..1 fills a small bar.
+/// `kind` 0 fasting, 1 the next event, 2 Qibla, 3 no voluntary prayer, 4 last third of the night. `progress` 0..1 fills a small bar.
 pub struct Tile {
     pub kind: u8,
     pub label: String,
@@ -138,6 +138,8 @@ pub struct Tile {
     pub sub: String,
     pub accent: bool,
     pub progress: Option<f32>,
+    /// The whole thing as one line, for the chips and lines styles (kinds 3 and 4).
+    pub line: String,
 }
 
 /// The fasting tile: time left to iftar or to the end of suhoor, or tomorrow's suhoor.
@@ -148,7 +150,7 @@ pub fn fasting_tile(l: Lang, kind: &str, mins: Option<u32>, at: &str, progress: 
         _ => (["Suhoor tomorrow", "আগামীকাল সাহরি", "سحور الغد"], at.to_string(), ["ends".to_string(), "শেষ সময়".to_string(), "ينتهي".to_string()]),
     };
     let i = l as usize;
-    Tile { kind: 0, label: label[i].to_string(), value, sub: sub[i].clone(), accent: true, progress: if kind == "iftar" { progress } else { None } }
+    Tile { kind: 0, label: label[i].to_string(), value, sub: sub[i].clone(), accent: true, progress: if kind == "iftar" { progress } else { None }, line: String::new() }
 }
 
 /// The next of Ramadan and the two Eids as a tile: "Ramadan · 96 · days to go".
@@ -167,7 +169,7 @@ pub fn event_tile(l: Lang, days_until: [i64; 3]) -> Option<Tile> {
         (Lang::Ar, 1) => "غدًا",
         (Lang::Ar, _) => "يومًا متبقيًا",
     };
-    Some(Tile { kind: 1, label: names[i].to_string(), value: digits(l, false, &d.to_string()), sub: sub.into(), accent: false, progress: None })
+    Some(Tile { kind: 1, label: names[i].to_string(), value: digits(l, false, &d.to_string()), sub: sub.into(), accent: false, progress: None, line: String::new() })
 }
 
 pub fn qibla_tile(l: Lang, deg: f64) -> Tile {
@@ -180,7 +182,85 @@ pub fn qibla_tile(l: Lang, deg: f64) -> Tile {
         Lang::Bn => ("কিবলা", BN[k]),
         Lang::Ar => ("القبلة", AR[k]),
     };
-    Tile { kind: 2, label: label.into(), value: digits(l, false, &format!("{:.0}°", deg)), sub: sub.into(), accent: false, progress: None }
+    Tile { kind: 2, label: label.into(), value: digits(l, false, &format!("{:.0}°", deg)), sub: sub.into(), accent: false, progress: None, line: String::new() }
+}
+
+/// The three times with no voluntary prayer (Sahih Muslim 831), as [start, end) in minutes:
+/// from sunrise until the sun is up, around midday, and just before sunset.
+pub fn waits(m: &[u32; 6]) -> [(u32, u32); 3] {
+    [(m[1], m[1] + 15), (m[2].saturating_sub(10), m[2]), (m[4].saturating_sub(15), m[4])]
+}
+
+pub fn wait_tile(l: Lang, which: usize, until: &str, progress: f32) -> Tile {
+    let (label, why, line) = match l {
+        Lang::En => ("No nafl until", ["the sun is rising", "the sun is overhead", "Asr is still valid"][which], format!("No nafl prayer until {until}")),
+        Lang::Bn => ("নফল নামাজ নয়", ["সূর্য উঠছে", "সূর্য মাথার উপরে", "আসর এখনও পড়া যাবে"][which], format!("{until} পর্যন্ত নফল নামাজ নয়")),
+        Lang::Ar => ("لا نافلة حتى", ["الشمس تطلع", "الشمس في كبد السماء", "وقت العصر باقٍ"][which], format!("لا نافلة حتى {until}")),
+    };
+    let sep = if l == Lang::Ar { "، " } else { " · " };
+    let value = if l == Lang::Bn { format!("{until} পর্যন্ত") } else { until.to_string() };
+    Tile { kind: 3, label: label.into(), value, sub: why.into(), accent: true, progress: Some(progress), line: format!("{line}{sep}{why}") }
+}
+
+/// Start of the last third of the night, Maghrib to Fajr (Bukhari 1145, Muslim 758).
+/// `fajr` is counted from the same midnight as `maghrib`, so it is above 1440.
+pub fn last_third(maghrib: u32, fajr: u32) -> u32 {
+    fajr - fajr.saturating_sub(maghrib) / 3
+}
+
+/// Before it starts: the time. During it: how long is left until Fajr.
+pub fn third_tile(l: Lang, at: &str, left: Option<u32>, progress: Option<f32>) -> Tile {
+    let label = ["Last third of night", "রাতের শেষ তৃতীয়াংশ", "ثلث الليل الآخر"][l as usize];
+    let (value, sub, line) = match left {
+        None => (at.to_string(), ["starts", "শুরু", "يبدأ"][l as usize], match l {
+            Lang::En => format!("Last third of the night starts {at}"),
+            Lang::Bn => format!("রাতের শেষ তৃতীয়াংশ শুরু {at}"),
+            Lang::Ar => format!("يبدأ ثلث الليل الآخر {at}"),
+        }),
+        Some(m) => {
+            let d = duration(l, m);
+            let line = match l {
+                Lang::En => format!("Last third of the night · {d} until Fajr"),
+                Lang::Bn => format!("রাতের শেষ তৃতীয়াংশ · ফজর বাকি {d}"),
+                Lang::Ar => format!("ثلث الليل الآخر، {d} حتى الفجر"),
+            };
+            (d, ["until Fajr", "ফজর পর্যন্ত", "حتى الفجر"][l as usize], line)
+        }
+    };
+    Tile { kind: 4, label: label.into(), value, sub: sub.into(), accent: true, progress, line: digits(l, false, &line) }
+}
+
+/// The quiet notification when the last third starts.
+pub fn third_note(l: Lang, left: u32, fajr: &str) -> (String, String) {
+    let d = duration(l, left);
+    match l {
+        Lang::En => ("The last third of the night has started".into(), format!("{d} until Fajr at {fajr}")),
+        Lang::Bn => ("রাতের শেষ তৃতীয়াংশ শুরু হয়েছে".into(), format!("ফজর {fajr}, বাকি {d}")),
+        Lang::Ar => ("بدأ ثلث الليل الآخر".into(), format!("{d} حتى الفجر {fajr}")),
+    }
+}
+
+/// The rest-your-eyes notification.
+pub fn rest_note(l: Lang) -> (String, String) {
+    match l {
+        Lang::En => ("Rest your eyes".into(), "Look at something far away for 20 seconds.".into()),
+        Lang::Bn => ("চোখকে একটু বিশ্রাম দিন".into(), "২০ সেকেন্ড দূরের কিছুর দিকে তাকান।".into()),
+        Lang::Ar => ("أرح عينيك".into(), "انظر إلى شيء بعيد لمدة ٢٠ ثانية.".into()),
+    }
+}
+
+/// Is it time to rest the eyes? `since` is when they last rested. Being away from the PC for five
+/// minutes counts as a rest, and a game or full-screen video lets one pass in silence.
+pub fn rest_due(now: i64, since: &mut i64, every: u32, idle: i64, busy: bool) -> bool {
+    if every == 0 || idle >= 300 {
+        *since = now;
+        return false;
+    }
+    if now - *since < every as i64 * 60 {
+        return false;
+    }
+    *since = now;
+    !busy
 }
 
 /// "1.1.10" > "1.1.9".
@@ -209,5 +289,27 @@ mod tests {
         assert_eq!(event(Lang::En, [95, 124, 192]).unwrap(), "Ramadan in 95 days");
         assert_eq!(event(Lang::En, [0, 1, 70]).unwrap(), "Eid al-Fitr is tomorrow");
         assert!(newer("v1.1.10", "1.1.9") && !newer("v1.1.2", "1.1.2") && !newer("1.0.9", "1.1.0"));
+    }
+
+    #[test]
+    fn waits_and_last_third() {
+        let m = [320, 399, 719, 939, 1041, 1120];
+        assert_eq!(waits(&m), [(399, 414), (709, 719), (1026, 1041)]);
+        // Maghrib 6 pm to Fajr 6 am: twelve hours, so the last third starts at 2 am
+        assert_eq!(last_third(18 * 60, 30 * 60), 26 * 60);
+    }
+
+    #[test]
+    fn eyes_rest_on_time() {
+        let mut since = 1000;
+        assert!(!rest_due(1000 + 1799, &mut since, 30, 0, false));
+        assert!(rest_due(1000 + 1800, &mut since, 30, 0, false) && since == 2800);
+        // away from the PC: the count starts again on return
+        assert!(!rest_due(4000, &mut since, 30, 301, false) && since == 4000);
+        assert!(!rest_due(5700, &mut since, 30, 5, false));
+        // in a game this one passes without a word
+        assert!(!rest_due(5800, &mut since, 30, 5, true) && since == 5800);
+        // switched off
+        assert!(!rest_due(99999, &mut since, 0, 0, false) && since == 99999);
     }
 }

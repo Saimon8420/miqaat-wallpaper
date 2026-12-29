@@ -91,7 +91,7 @@ pub fn menu(hwnd: HWND, paused: bool, credit: &str, update: Option<&str>) -> u32
         item(CMD_PAUSE, if paused { "Resume" } else { "Pause" });
         item(CMD_REFRESH, "Refresh prayer times");
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        item(CMD_CREDIT, &format!("Photo: {credit}"));
+        item(CMD_CREDIT, credit);
         item(CMD_ABOUT, "About Miqaat Wallpaper");
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         item(CMD_EXIT, "Exit");

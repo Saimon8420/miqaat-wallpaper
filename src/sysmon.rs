@@ -147,6 +147,11 @@ impl Drop for Monitor {
     }
 }
 
+/// "1.2M", "320K": for the small rings.
+pub fn rate_short(bytes: f64) -> String {
+    rate(bytes).replace(" ", "").replace("B/s", "")
+}
+
 /// "1.2 MB/s", "320 KB/s".
 pub fn rate(bytes: f64) -> String {
     if bytes >= 1_048_576.0 {

@@ -6,6 +6,8 @@
 //! (find, city, hex colour) are real Windows edit controls, so typing, the caret and IME work.
 //! Rows are described once in `rows()` and read and written through the settings' JSON form.
 
+use crate::gallery::{self, Pic, Room, View, Writing};
+use crate::render::{load_photo, Photo};
 use crate::settings::Settings;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
@@ -38,8 +40,29 @@ const WIN_H: f32 = 640.0;
 const SIDE_W: f32 = 244.0;
 const MX: f32 = 256.0; // page left
 const MR: f32 = 872.0; // page right
-const SECTIONS: [&str; 6] = ["Location & times", "Reminders", "Picture & light", "Design", "Fonts & language", "System"];
+const SECTIONS: [&str; 6] = ["Location & times", "Reminders", "Pictures", "Design", "Fonts & language", "System"];
 const ROTATE: [(&str, &str); 3] = [("keep", "Keep"), ("daily", "Every day"), ("prayer", "Each prayer")];
+/// The gallery's filters: key and label.
+const FILTERS: [(&str, &str); 13] = [
+    ("all", "All"),
+    ("photo", "Photos"),
+    ("cal", "Calligraphy"),
+    ("live", "Live places"),
+    ("fajr", "Fajr"),
+    ("sunrise", "Sunrise"),
+    ("dhuhr", "Dhuhr"),
+    ("asr", "Asr"),
+    ("maghrib", "Maghrib"),
+    ("isha", "Isha"),
+    ("night", "Night"),
+    ("occasion", "Ramadan and Eid"),
+    ("mine", "My rotation"),
+];
+const LOOKS: [(&str, &str); 3] = [("full", "Full"), ("calm", "Calm"), ("picture", "Picture only")];
+/// The gallery's big picture, its small ones, and the space a small one takes with its name.
+const BIG: (f32, f32) = (368.0, 207.0);
+const SMALL: (u32, u32) = (192, 108);
+const NAME_H: f32 = 24.0;
 const KINDS: [(&str, &str); 6] = [("quran", "Quran"), ("hadith", "Hadith"), ("dua", "Dua"), ("dhikr", "Dhikr"), ("istighfar", "Istighfar"), ("durood", "Durood")];
 const REMINDER_STYLES: [(&str, &str); 8] = [
     ("classic", "Classic"),
@@ -51,13 +74,13 @@ const REMINDER_STYLES: [(&str, &str); 8] = [
     ("glass", "Glass card"),
     ("side", "Side by side"),
 ];
-const SHOWS: [(&str, &str); 8] = [("show_next", "Next prayer"), ("show_reminder", "Reminder"), ("show_special", "Special day"), ("show_times", "Prayer row"), ("show_monitor", "System monitor"), ("show_fasting", "Fasting times"), ("show_qibla", "Qibla"), ("show_event", "Next event")];
+const SHOWS: [(&str, &str); 10] = [("show_next", "Next prayer"), ("show_reminder", "Reminder"), ("show_special", "Special day"), ("show_times", "Prayer row"), ("show_monitor", "System monitor"), ("show_fasting", "Fasting times"), ("show_qibla", "Qibla"), ("show_event", "Next event"), ("show_waits", "No-nafl times"), ("show_third", "Last third of night")];
 const DATEPARTS: [(&str, &str); 4] = [("show_weekday", "Weekday"), ("show_hijri", "Hijri date"), ("show_date", "Date"), ("show_city", "City")];
 const PRESETS: [&str; 5] = ["gold", "emerald", "sky", "rose", "pearl"];
 const CITY_LIST: usize = usize::MAX;
 const WM_CITIES: u32 = WM_APP + 21;
-const WM_THUMBS: u32 = WM_APP + 22;
 const TIMER_STATUS: usize = 8;
+const TIMER_PICTURES: usize = 9;
 const ID_FIND: i32 = 201;
 const ID_CITY: i32 = 202;
 const ID_HEX: i32 = 203;
@@ -73,9 +96,8 @@ enum Ctl {
     Shows,
     DateParts,
     City,
-    Pictures,
-    /// The calligraphy scenes, as tiles.
-    Calligraphy,
+    /// All pictures: a big preview, filters and tiles.
+    Gallery,
     Accent,
     /// Which screens show the clock panel (only when several are connected).
     Screens,
@@ -117,21 +139,27 @@ fn rows() -> Vec<Row> {
         r(0, "Clock and alerts", "Notify at prayer times", "A small Windows notification, no sound", "notify", Ctl::Switch),
         r(0, "Clock and alerts", "Remind before prayer", "A quiet notification before each prayer", "notify_before", seg(&[("0", "Off"), ("5", "5 min"), ("10", "10 min"), ("15", "15 min"), ("30", "30 min")])),
         r(0, "Clock and alerts", "Jumu'ah reminder", "Before Friday prayer: read al-Kahf, send durood", "jumuah", Ctl::Switch),
+        r(0, "Clock and alerts", "Last third of the night", "A quiet notification when it starts, for Tahajjud", "notify_third", Ctl::Switch),
+        r(0, "Times on the wallpaper", "No-nafl times", "Shown at sunrise, midday and just before sunset", "show_waits", Ctl::Switch),
+        r(0, "Times on the wallpaper", "Last third of the night", "Shown from Isha until Fajr", "show_third", Ctl::Switch),
+        r(0, "Times on the wallpaper", "Prayer moment", "For 10 minutes at each prayer time, only the prayer's name", "prayer_moment", Ctl::Switch),
+        r(0, "Times on the wallpaper", "Ramadan mode", "The iftar and suhoor countdown leads all month", "ramadan_mode", Ctl::Switch),
+        r(0, "Rest your eyes", "Remind me every", "Silent in games and full-screen video", "rest_every", seg(&[("0", "Off"), ("20", "20 min"), ("30", "30 min"), ("45", "45 min"), ("60", "1 hour")])),
         r(1, "", "Show", "Pick the kinds of reminders", "kinds", Ctl::Kinds),
         r(1, "", "Change every", "A new reminder fades in", "interval", seg(&[("5", "5m"), ("10", "10m"), ("15", "15m"), ("30", "30m"), ("60", "1h")])),
         r(1, "", "Meaning", "Shown under the Arabic", "meaning", seg(&[("en", "English"), ("bn", "বাংলা"), ("none", "Arabic only")])),
         r(1, "", "Reminder style", "How the reminder sits on the wallpaper", "reminder_style", Ctl::Drop(REMINDER_STYLES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect())),
         r(1, "Smart timing", "Follow the time of day", "Morning and evening adhkar, adhkar after salah, before sleep", "follow_time", Ctl::Switch),
         r(1, "Smart timing", "Special days", "White Days, Monday/Thursday fasts, Ashura, Arafah, Ramadan…", "special_days", Ctl::Switch),
-        r(2, "", "Picture", "One of 20 places, or your own photo", "scene", Ctl::Pictures),
-        r(2, "", "Calligraphy", "Or one of 13 calligraphy scenes, drawn by the app", "scene", Ctl::Calligraphy),
-        r(2, "", "Ramadan & Eid scenes", "By themselves in Ramadan, on Eid al-Fitr, Arafah and Eid al-Adha", "occasions", Ctl::Switch),
+        r(2, "", "Change picture", "Photos, calligraphy, live places, or your own photo", "rotate", Ctl::Gallery),
+        r(2, "", "Ramadan & Eid pictures", "By themselves in Ramadan, on Eid al-Fitr, Arafah and Eid al-Adha", "occasions", Ctl::Switch),
         r(2, "Light", "Light follows the sky", "Rose at Fajr, gold at sunrise, warm at Asr, orange at Maghrib, blue at Isha", "light_follows", Ctl::Switch),
         r(2, "Light", "Night darkness", "How dark the picture gets after Isha", "night_dark", Ctl::Slider(0, 100, "%")),
         r(2, "Light", "Panel shade", "How dark the area behind the text is", "shade", Ctl::Slider(0, 100, "%")),
         r(2, "Effects", "Picture effect", "", "effect", seg(&[("none", "Natural"), ("warm", "Warm"), ("cool", "Cool"), ("mono", "B&W"), ("blur", "Blur")])),
         r(2, "Effects", "Slow camera drift", "A gentle zoom, redrawn once a minute", "drift", Ctl::Switch),
         r(2, "Effects", "Film grain", "", "grain", Ctl::Switch),
+        r(3, "", "Ready-made look", "A quick start; every part can still be changed below", "look", seg(&LOOKS)),
         r(3, "", "Layout", "How the information sits on the picture", "layout", seg(&[("column", "Column"), ("centre", "Centre"), ("corner", "Corner"), ("bar", "Bar")])),
         r(3, "", "Side", "Put the text away from your icons", "side", seg(&[("left", "Left"), ("right", "Right")])),
         r(3, "", "Spacing", "Together keeps the clock, reminder and times as one block", "spacing", seg(&[("together", "Together"), ("spread", "Spread")])),
@@ -222,6 +250,65 @@ fn plain(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         other => other.to_string(),
+    }
+}
+
+/// A ready-made look: which parts are on the wallpaper. Everything else stays as it was.
+pub fn look(name: &str, s: &mut Settings) {
+    let full = name == "full";
+    let some = full || name == "calm";
+    for on in [&mut s.show_clock, &mut s.show_next, &mut s.show_reminder, &mut s.show_weekday, &mut s.show_hijri, &mut s.show_date, &mut s.show_city] {
+        *on = some;
+    }
+    for on in [&mut s.show_special, &mut s.show_times, &mut s.show_monitor, &mut s.show_fasting, &mut s.show_qibla, &mut s.show_event, &mut s.show_waits, &mut s.show_third] {
+        *on = full;
+    }
+    if name == "calm" {
+        s.spacing = "together".into();
+    }
+}
+
+/// The look the settings have now, if they match one exactly.
+fn look_now(s: &Settings) -> &'static str {
+    let is = |name: &str| {
+        let mut n = s.clone();
+        look(name, &mut n);
+        serde_json::to_value(&n).ok() == serde_json::to_value(s).ok()
+    };
+    LOOKS.iter().map(|l| l.0).find(|l| is(l)).unwrap_or("")
+}
+
+fn has_own_photo(s: &Settings) -> bool {
+    !s.custom_photo.is_empty() && std::path::Path::new(&s.custom_photo).exists()
+}
+
+/// True when picture `p` belongs under a gallery filter.
+fn suits(filter: &str, p: Pic, s: &Settings) -> bool {
+    match filter {
+        "all" => true,
+        "mine" => s.rotation.contains(&p.id()),
+        "photo" => matches!(p, Pic::Photo(_) | Pic::Own),
+        "live" => matches!(p, Pic::Live(..)),
+        "cal" => matches!(p, Pic::Drawn(_)) && p.drawing().is_some_and(|d| d.art.is_some()),
+        "occasion" => matches!(p, Pic::Drawn(_)) && p.drawing().is_some_and(|d| d.occasion),
+        time => match p {
+            Pic::Live(..) => true,
+            Pic::Drawn(_) => p.drawing().is_some_and(|d| d.time == time),
+            _ => false,
+        },
+    }
+}
+
+/// What the gallery says about a picture.
+fn about_picture(p: Pic) -> String {
+    match (p, p.drawing()) {
+        (Pic::Live(..), _) => "Sky changes with the prayer times".into(),
+        (_, Some(d)) if d.occasion => "Ramadan and Eid".into(),
+        (_, Some(d)) => match FILTERS.iter().find(|f| f.0 == d.time) {
+            Some(f) => format!("Best around {}", f.1),
+            None => "Fits any time of day".into(),
+        },
+        _ => "Photo".into(),
     }
 }
 
@@ -420,8 +507,15 @@ enum Act {
     Switch(usize),
     Slider(usize),
     Chip(usize, usize),
-    Thumb(usize),
-    Cal(usize),
+    /// The gallery: a tile and its tick (numbered as in `Ui::pics`), a filter, the two switches
+    /// and the two buttons beside the big picture.
+    Tile(usize),
+    Tick(usize),
+    Filter(usize),
+    Writing,
+    Keep,
+    Use,
+    Choose,
     Dot(usize),
     Custom,
     Search,
@@ -464,9 +558,17 @@ struct Ui {
     ui_font: HSTRING,
     disp_font: HSTRING,
     fonts: RefCell<HashMap<String, (IDWriteFontCollection1, HSTRING)>>,
-    thumbs: Vec<IWICBitmap>,
-    cal_thumbs: Vec<IWICBitmap>,
-    custom_thumb: RefCell<Option<(String, Option<IWICBitmap>)>>,
+    /// All pictures and the user's own photo last, with their small versions. `todo` lists the
+    /// small ones still to be made; they are made one at a time so the window never waits.
+    pics: Vec<Pic>,
+    thumbs: Vec<Option<IWICBitmap>>,
+    todo: Vec<usize>,
+    /// The big picture and what it shows.
+    big: Option<(String, Option<IWICBitmap>)>,
+    /// The picture looked at in the gallery ("" = the one on the desktop), and the filter.
+    looking: String,
+    filter: usize,
+    gallery_seen: Cell<bool>,
     rows: Vec<Row>,
     section: usize,
     query: String,
@@ -500,6 +602,8 @@ struct Ui {
 thread_local! {
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
     static START: Cell<usize> = const { Cell::new(0) };
+    /// Set while a page is drawn to a file (see `snapshot`).
+    static HIDDEN: Cell<bool> = const { Cell::new(false) };
 }
 
 fn wstr(s: &str) -> Vec<u16> {
@@ -635,6 +739,7 @@ impl Ui {
             self.hits.borrow_mut().clear();
             self.want_city.set(None);
             self.want_hex.set(None);
+            self.gallery_seen.set(false);
 
             self.sidebar(&t, &th)?;
 
@@ -766,13 +871,13 @@ impl Ui {
         }
     }
 
-    /// Chips flowed into lines 360 wide: lines of (chip index, width).
-    fn chip_lines(&self, labels: &[&str]) -> Vec<Vec<(usize, f32)>> {
+    /// Chips flowed into lines `wide` wide: lines of (chip index, width).
+    fn chip_lines(&self, labels: &[&str], wide: f32) -> Vec<Vec<(usize, f32)>> {
         let mut lines: Vec<Vec<(usize, f32)>> = vec![vec![]];
         let mut used = 0.0;
         for (k, l) in labels.iter().enumerate() {
             let w = self.measure(l, 12.5, 600) + 26.0;
-            if used + w > 360.0 && !lines.last().unwrap().is_empty() {
+            if used + w > wide && !lines.last().unwrap().is_empty() {
                 lines.push(vec![]);
                 used = 0.0;
             }
@@ -788,23 +893,73 @@ impl Ui {
         (w, w * 9.0 / 16.0)
     }
 
+    fn filter_lines(&self) -> Vec<Vec<(usize, f32)>> {
+        self.chip_lines(&FILTERS.map(|f| f.1), MR - MX - 32.0)
+    }
+
+    /// The pictures under the chosen filter, as positions in `pics`.
+    fn shown_pics(&self, s: &Settings) -> Vec<usize> {
+        (0..self.pics.len()).filter(|&k| suits(FILTERS[self.filter].0, self.pics[k], s)).collect()
+    }
+
+    /// The picture shown big: the one clicked last, or the one on the desktop.
+    fn looked_at(&self, s: &Settings) -> usize {
+        let at = |id: &str| self.pics.iter().position(|p| p.id() == id);
+        at(&self.looking).or_else(|| at(&s.scene)).unwrap_or(0)
+    }
+
+    fn view(&self, k: usize, s: &Settings) -> View {
+        let p = self.pics[k];
+        View { pic: p, writing: if s.calligraphy && p.drawing().is_some_and(|d| d.art.is_some()) { Writing::Own } else { Writing::None } }
+    }
+
+    /// What the big picture shows, to know when to draw it again.
+    fn big_key(&self, s: &Settings) -> String {
+        let v = self.view(self.looked_at(s), s);
+        format!("{}|{:?}|{}", v.pic.id(), v.writing, if v.pic == Pic::Own { &s.custom_photo } else { &s.font_en })
+    }
+
+    /// Makes one picture the gallery still needs. False when nothing is left to do.
+    fn make_one(&mut self) -> bool {
+        let s = current();
+        let make = |v: View, w: u32, h: u32| load_photo(&Photo::of(v, Room::None, &s), w, h, "none", false, false, 0).ok().map(|x| x.0);
+        let key = self.big_key(&s);
+        if self.big.as_ref().map(|b| &b.0) != Some(&key) {
+            let px = |v: f32| (v * self.scale).round() as u32;
+            let v = self.view(self.looked_at(&s), &s);
+            self.big = Some((key, if v.pic != Pic::Own || has_own_photo(&s) { make(v, px(BIG.0), px(BIG.1)) } else { None }));
+            return true;
+        }
+        if self.todo.is_empty() {
+            return false;
+        }
+        // the ones under the chosen filter first
+        let shown = self.shown_pics(&s);
+        let next = self.todo.iter().position(|k| shown.contains(k)).unwrap_or(0);
+        let k = self.todo.remove(next);
+        if self.pics[k] != Pic::Own || has_own_photo(&s) {
+            self.thumbs[k] = make(self.view(k, &s), SMALL.0, SMALL.1);
+        } else {
+            self.thumbs[k] = None;
+        }
+        true
+    }
+
+    fn needs_pictures(&self, s: &Settings) -> bool {
+        self.gallery_seen.get() && (!self.todo.is_empty() || self.big.as_ref().map(|b| &b.0) != Some(&self.big_key(s)))
+    }
+
     fn row_h(&self, i: usize) -> f32 {
         let r = &self.rows[i];
         match r.ctl {
-            Ctl::Pictures => {
-                let (_, th) = self.tile_size();
-                let n = (crate::assets::SCENES.len() + 1).div_ceil(5) as f32;
-                66.0 + n * (th + 8.0) - 8.0 + 16.0
-            }
-            Ctl::Calligraphy => {
-                let (_, th) = self.tile_size();
-                let n = crate::calligraphy::everyday().len().div_ceil(5) as f32;
-                66.0 + n * (th + 8.0) - 8.0 + 16.0
+            Ctl::Gallery => {
+                let rows = self.shown_pics(&current()).len().div_ceil(5).max(1) as f32;
+                66.0 + BIG.1 + 16.0 + self.filter_lines().len() as f32 * 34.0 + 10.0 + rows * (self.tile_size().1 + NAME_H + 8.0) + 6.0
             }
             Ctl::Font(_) => 80.0,
             Ctl::About => 172.0,
             Ctl::Screens => 66.0 + 112.0,
-            Ctl::Kinds | Ctl::Shows | Ctl::DateParts => (self.chip_lines(&self.chip_labels(i)).len() as f32 * 34.0 + 26.0).max(66.0),
+            Ctl::Kinds | Ctl::Shows | Ctl::DateParts => (self.chip_lines(&self.chip_labels(i), 360.0).len() as f32 * 34.0 + 26.0).max(66.0),
             _ if r.hint.is_empty() && !matches!(r.ctl, Ctl::City) => 56.0,
             _ => 66.0,
         }
@@ -855,7 +1010,11 @@ impl Ui {
         let cur = value(s, r.key);
         let ctl_left = match &r.ctl {
             Ctl::Seg(o) => {
-                let cur = if r.key == "monitor_style" && !s.show_monitor { "off".to_string() } else { plain(&cur) };
+                let cur = match r.key {
+                    "look" => look_now(s).to_string(),
+                    "monitor_style" if !s.show_monitor => "off".to_string(),
+                    _ => plain(&cur),
+                };
                 self.seg(t, th, i, o, &cur, right, cy)?
             }
             Ctl::Drop(o) => {
@@ -866,7 +1025,7 @@ impl Ui {
                 let label = if *c == 'c' && plain(&cur).is_empty() { "Same as the English font".to_string() } else { plain(&cur) };
                 self.dropdown(t, th, i, &label, 230.0, right, y + 40.0)?
             }
-            Ctl::Switch => self.switch(t, th, i, cur.as_bool().unwrap_or(false), right, cy)?,
+            Ctl::Switch => self.switch(t, th, Act::Switch(i), cur.as_bool().unwrap_or(false), right, cy)?,
             Ctl::Slider(lo, hi, unit) => {
                 let v = match self.slider_val {
                     Some((row, v)) if row == i => v,
@@ -876,14 +1035,10 @@ impl Ui {
             }
             Ctl::Kinds | Ctl::Shows | Ctl::DateParts => self.chips(t, th, s, i, right, y, h)?,
             Ctl::City => self.city_ctl(t, th, right, cy)?,
-            Ctl::Pictures => {
-                self.seg(t, th, i, &ROTATE, &s.rotate, right, cy)?;
-                self.pictures(t, th, s, y + 66.0)?;
-                right - 330.0
-            }
-            Ctl::Calligraphy => {
-                self.calligraphy(t, th, s, y + 66.0)?;
-                right
+            Ctl::Gallery => {
+                self.gallery_seen.set(true);
+                self.gallery(t, th, s, y + 66.0)?;
+                self.seg(t, th, i, &ROTATE, &s.rotate, right, cy)?
             }
             Ctl::Accent => self.accent_dots(t, th, s, right, cy)?,
             Ctl::Screens => {
@@ -906,6 +1061,10 @@ impl Ui {
         let tw = (ctl_left - 20.0).max(l + 120.0);
         let hint = match r.ctl {
             Ctl::City => format!("{} · {:.2}, {:.2}", s.place, s.lat, s.lng),
+            Ctl::Gallery => {
+                let n = self.pics.iter().filter(|p| s.rotation.contains(&p.id()) && (**p != Pic::Own || has_own_photo(s))).count();
+                format!("{} pictures, {n} in your rotation", self.pics.len() - 1)
+            }
             _ => r.hint.to_string(),
         };
         if let Ctl::Font(c) = r.ctl {
@@ -967,9 +1126,9 @@ impl Ui {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn switch(&self, t: &ID2D1RenderTarget, th: &Theme, row: usize, on: bool, right: f32, cy: f32) -> Result<f32> {
+    fn switch(&self, t: &ID2D1RenderTarget, th: &Theme, act: Act, on: bool, right: f32, cy: f32) -> Result<f32> {
         let tr = rc(right - 40.0, cy - 10.0, right, cy + 10.0);
-        let big = if self.hovered(Act::Switch(row)) { 7.0 } else { 6.0 };
+        let big = if self.hovered(act) { 7.0 } else { 6.0 };
         if on {
             rr(t, tr, 10.0, Some(th.acc), None)?;
             circle(t, right - 10.0, cy, big, Some(th.acc_ink), None)?;
@@ -978,7 +1137,7 @@ impl Ui {
             circle(t, right - 30.0, cy, big, Some(th.track), None)?;
         }
         self.text(t, if on { "On" } else { "Off" }, &Fam::Ui, rc(right - 100.0, cy - 10.0, right - 50.0, cy + 10.0), 13.0, 400, th.ink2, 2)?;
-        self.hit(rc(right - 84.0, cy - 15.0, right, cy + 15.0), Act::Switch(row));
+        self.hit(rc(right - 84.0, cy - 15.0, right, cy + 15.0), act);
         Ok(right - 90.0)
     }
 
@@ -999,7 +1158,7 @@ impl Ui {
     #[allow(clippy::too_many_arguments)]
     fn chips(&self, t: &ID2D1RenderTarget, th: &Theme, s: &Settings, row: usize, right: f32, y: f32, h: f32) -> Result<f32> {
         let labels = self.chip_labels(row);
-        let lines = self.chip_lines(&labels);
+        let lines = self.chip_lines(&labels, 360.0);
         let mut yy = if lines.len() <= 1 { y + h / 2.0 - 14.0 } else { y + 13.0 };
         let mut left = right;
         for ln in &lines {
@@ -1049,90 +1208,140 @@ impl Ui {
         Ok(f.left)
     }
 
-    fn calligraphy(&self, t: &ID2D1RenderTarget, th: &Theme, s: &Settings, y: f32) -> Result<()> {
-        let (tw, thh) = self.tile_size();
-        let x0 = MX + 16.0;
-        for (k, &i) in crate::calligraphy::everyday().iter().enumerate() {
-            let (col, rowi) = ((k % 5) as f32, (k / 5) as f32);
-            let x = x0 + col * (tw + 8.0);
-            let yy = y + rowi * (thh + 8.0);
-            let r = rc(x, yy, x + tw, yy + thh);
-            unsafe {
-                match self.cal_thumbs.get(k) {
-                    Some(b) => {
-                        let d = t.CreateBitmapFromWicBitmap(b, None)?;
-                        let br = t.CreateBitmapBrush(&d, None, None)?;
-                        br.SetTransform(&(Matrix3x2::scale(tw / 192.0, thh / 108.0) * Matrix3x2::translation(x, yy)));
-                        t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 6.0, radiusY: 6.0 }, &br);
-                    }
-                    None => rr(t, r, 6.0, Some(th.ctl), Some(th.ctlb))?,
-                }
-            }
-            let c = &crate::assets::CALLIGRAPHY[i];
-            let lab = rc(x + 7.0, yy + thh - 20.0, x + tw - 4.0, yy + thh - 3.0);
-            self.text(t, c.name, &Fam::Ui, rc(lab.left + 1.0, lab.top + 1.0, lab.right + 1.0, lab.bottom + 1.0), 11.0, 600, alpha(hexc(0), 0.75), 0)?;
-            self.text(t, c.name, &Fam::Ui, lab, 11.0, 600, hexc(0xffffff), 0)?;
-            if s.scene.strip_prefix("cal:") == Some(c.id) {
-                rr(t, rc(r.left - 2.0, r.top - 2.0, r.right + 2.0, r.bottom + 2.0), 8.0, None, Some(th.acc))?;
-                rr(t, rc(r.left - 1.0, r.top - 1.0, r.right + 1.0, r.bottom + 1.0), 7.0, None, Some(th.acc))?;
-            } else if self.hovered(Act::Cal(k)) {
-                rr(t, rc(r.left - 1.0, r.top - 1.0, r.right + 1.0, r.bottom + 1.0), 7.0, None, Some(alpha(th.ink, 0.5)))?;
-            }
-            self.hit(r, Act::Cal(k));
+    /// A picture in a rounded box, stretched to fill it.
+    fn put(&self, t: &ID2D1RenderTarget, b: &IWICBitmap, r: R, rad: f32) -> Result<()> {
+        unsafe {
+            let d = t.CreateBitmapFromWicBitmap(b, None)?;
+            let size = d.GetSize();
+            let br = t.CreateBitmapBrush(&d, None, None)?;
+            br.SetTransform(&(Matrix3x2::scale((r.right - r.left) / size.width, (r.bottom - r.top) / size.height) * Matrix3x2::translation(r.left, r.top)));
+            t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &br);
         }
         Ok(())
     }
 
-    fn pictures(&self, t: &ID2D1RenderTarget, th: &Theme, s: &Settings, y: f32) -> Result<()> {
-        let (tw, thh) = self.tile_size();
-        let x0 = MX + 16.0;
-        let n = crate::assets::SCENES.len();
-        // the user's own photo, decoded once per path
-        if !s.custom_photo.is_empty() {
-            let stale = self.custom_thumb.borrow().as_ref().map(|(p, _)| p != &s.custom_photo).unwrap_or(true);
-            if stale {
-                let bmp = crate::render::load_photo(&crate::render::Photo::File(s.custom_photo.clone()), 192, 108, "none", false, false, 0).ok().map(|x| x.0);
-                *self.custom_thumb.borrow_mut() = Some((s.custom_photo.clone(), bmp));
-            }
+    fn button(&self, t: &ID2D1RenderTarget, th: &Theme, label: &str, r: R, act: Act, main: bool) -> Result<()> {
+        let hover = self.hovered(act);
+        rr(t, r, 6.0, Some(if main { th.acc } else { th.ctl }), if main { None } else { Some(th.ctlb) })?;
+        if hover {
+            rr(t, r, 6.0, Some(if main { alpha(hexc(0xffffff), 0.14) } else { th.hover }), None)?;
         }
-        for k in 0..=n {
-            let (col, rowi) = ((k % 5) as f32, (k / 5) as f32);
-            let x = x0 + col * (tw + 8.0);
-            let yy = y + rowi * (thh + 8.0);
-            let r = rc(x, yy, x + tw, yy + thh);
-            let bmp = if k < n { self.thumbs.get(k).cloned() } else { self.custom_thumb.borrow().as_ref().and_then(|c| c.1.clone()) };
-            unsafe {
-                match &bmp {
-                    Some(b) => {
-                        let d = t.CreateBitmapFromWicBitmap(b, None)?;
-                        let br = t.CreateBitmapBrush(&d, None, None)?;
-                        br.SetTransform(&(Matrix3x2::scale(tw / 192.0, thh / 108.0) * Matrix3x2::translation(x, yy)));
-                        t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 6.0, radiusY: 6.0 }, &br);
-                    }
-                    None => rr(t, r, 6.0, Some(th.ctl), Some(th.ctlb))?,
+        self.text(t, label, &Fam::Ui, r, 13.5, if main { 600 } else { 400 }, if main { th.acc_ink } else { th.ink }, 1)?;
+        self.hit(r, act);
+        Ok(())
+    }
+
+    /// The gallery: the picture you are looking at with its choices, the filters, and the tiles.
+    fn gallery(&self, t: &ID2D1RenderTarget, th: &Theme, s: &Settings, y: f32) -> Result<()> {
+        let (x0, right) = (MX + 16.0, MR - 16.0);
+        let k = self.looked_at(s);
+        let p = self.pics[k];
+        let own = p == Pic::Own;
+        let ready = !own || has_own_photo(s);
+
+        // ---- the big picture; its small one stands in until it is drawn ----
+        let b = rc(x0, y, x0 + BIG.0, y + BIG.1);
+        let now = self.big.as_ref().filter(|b| b.0 == self.big_key(s)).and_then(|b| b.1.as_ref());
+        match now.or(self.thumbs[k].as_ref()) {
+            Some(bmp) => self.put(t, bmp, b, 8.0)?,
+            None => rr(t, b, 8.0, Some(th.ctl), Some(th.ctlb))?,
+        }
+
+        // ---- its name and choices ----
+        let l = b.right + 20.0;
+        self.text(t, p.name(), &Fam::Ui, rc(l, y, right, y + 24.0), 15.5, 600, th.ink, 0)?;
+        self.text(t, &about_picture(p), &Fam::Ui, rc(l, y + 24.0, right, y + 44.0), 12.0, 400, th.ink2, 0)?;
+        let mut cy = y + 72.0;
+        if p.drawing().is_some_and(|d| d.art.is_some()) && !matches!(p, Pic::Live(..)) {
+            self.text(t, "Calligraphy", &Fam::Ui, rc(l, cy - 11.0, right - 90.0, cy + 11.0), 13.5, 400, th.ink, 0)?;
+            self.switch(t, th, Act::Writing, s.calligraphy, right, cy)?;
+            cy += 36.0;
+        }
+        if ready {
+            self.text(t, "In my rotation", &Fam::Ui, rc(l, cy - 11.0, right - 90.0, cy + 11.0), 13.5, 400, th.ink, 0)?;
+            self.switch(t, th, Act::Keep, s.rotation.contains(&p.id()), right, cy)?;
+        }
+        let use_r = rc(l, b.bottom - 34.0, right, b.bottom);
+        if !ready {
+            self.button(t, th, "Choose a photo", use_r, Act::Choose, true)?;
+        } else if s.scene == p.id() && s.rotate == "keep" {
+            rr(t, use_r, 6.0, Some(th.sel), None)?;
+            self.text(t, "On your desktop now", &Fam::Ui, use_r, 13.5, 400, th.ink2, 1)?;
+        } else {
+            self.button(t, th, "Use this picture", use_r, Act::Use, true)?;
+        }
+        if own && ready {
+            self.button(t, th, "Choose another photo", rc(l, b.bottom - 76.0, right, b.bottom - 42.0), Act::Choose, false)?;
+        }
+
+        // ---- filters ----
+        let mut yy = b.bottom + 16.0;
+        for ln in self.filter_lines() {
+            let mut x = x0;
+            for (n, w) in ln {
+                let r = rc(x, yy, x + w, yy + 28.0);
+                let on = n == self.filter;
+                if on {
+                    rr(t, r, 14.0, Some(th.acc), None)?;
+                } else {
+                    rr(t, r, 14.0, Some(if self.hovered(Act::Filter(n)) { th.sel } else { th.ctl }), Some(th.ctlb))?;
                 }
+                self.text(t, FILTERS[n].1, &Fam::Ui, r, 12.5, if on { 600 } else { 400 }, if on { th.acc_ink } else { th.ink }, 1)?;
+                self.hit(r, Act::Filter(n));
+                x += w + 6.0;
             }
-            let name = if k < n { crate::assets::SCENES[k].name.split(" · ").next().unwrap_or("") } else if bmp.is_some() { "Your photo" } else { "+ Your photo" };
-            if k < n || bmp.is_some() {
-                let lab = rc(x + 7.0, yy + thh - 20.0, x + tw - 4.0, yy + thh - 3.0);
-                self.text(t, name, &Fam::Ui, rc(lab.left + 1.0, lab.top + 1.0, lab.right + 1.0, lab.bottom + 1.0), 11.0, 600, alpha(hexc(0), 0.75), 0)?;
-                self.text(t, name, &Fam::Ui, lab, 11.0, 600, hexc(0xffffff), 0)?;
-            } else {
-                self.text(t, name, &Fam::Ui, r, 12.0, 400, th.ink2, 1)?;
+            yy += 34.0;
+        }
+        yy += 10.0;
+
+        // ---- tiles ----
+        let (tw, thh) = self.tile_size();
+        let shown = self.shown_pics(s);
+        if shown.is_empty() {
+            let r = rc(x0, yy, right, yy + thh);
+            return self.text(t, "Nothing in your rotation yet. Tick the pictures you like.", &Fam::Ui, r, 13.5, 400, th.ink2, 1);
+        }
+        for (n, k) in shown.into_iter().enumerate() {
+            let x = x0 + (n % 5) as f32 * (tw + 8.0);
+            let top = yy + (n / 5) as f32 * (thh + NAME_H + 8.0);
+            if top + self.dy.get() > WIN_H || top + thh + NAME_H + self.dy.get() < 0.0 {
+                continue;
             }
-            let selected = if k < n { s.scene == crate::assets::SCENES[k].id } else { s.scene == "custom" };
-            if selected {
+            let r = rc(x, top, x + tw, top + thh);
+            let p = self.pics[k];
+            let empty = p == Pic::Own && !has_own_photo(s);
+            match &self.thumbs[k] {
+                Some(b) if !empty => self.put(t, b, r, 6.0)?,
+                _ => rr(t, r, 6.0, Some(th.ctl), Some(th.ctlb))?,
+            }
+            if empty {
+                self.text(t, "+", &Fam::Ui, r, 22.0, 400, th.ink2, 1)?;
+            }
+            let name = p.name().split(" · ").next().unwrap_or("");
+            self.text(t, name, &Fam::Ui, rc(x + 1.0, r.bottom + 3.0, r.right, r.bottom + 20.0), 11.5, 400, if p.id() == s.scene { th.ink } else { th.ink2 }, 0)?;
+            if k == self.looked_at(s) {
                 rr(t, rc(r.left - 2.0, r.top - 2.0, r.right + 2.0, r.bottom + 2.0), 8.0, None, Some(th.acc))?;
                 rr(t, rc(r.left - 1.0, r.top - 1.0, r.right + 1.0, r.bottom + 1.0), 7.0, None, Some(th.acc))?;
-            } else if self.hovered(Act::Thumb(k)) {
+            } else if self.hovered(Act::Tile(k)) {
                 rr(t, rc(r.left - 1.0, r.top - 1.0, r.right + 1.0, r.bottom + 1.0), 7.0, None, Some(alpha(th.ink, 0.5)))?;
             }
-            self.hit(r, Act::Thumb(k));
+            self.hit(r, Act::Tile(k));
+            if !empty {
+                let c = rc(r.right - 24.0, r.top + 5.0, r.right - 5.0, r.top + 24.0);
+                let hover = self.hovered(Act::Tick(k));
+                if s.rotation.contains(&p.id()) {
+                    rr(t, c, 4.0, Some(th.acc), Some(alpha(th.acc_ink, 0.35)))?;
+                    line(t, (c.left + 4.5, c.top + 9.5), (c.left + 8.0, c.top + 13.0), th.acc_ink, 1.8)?;
+                    line(t, (c.left + 8.0, c.top + 13.0), (c.left + 14.5, c.top + 6.0), th.acc_ink, 1.8)?;
+                } else {
+                    rr(t, c, 4.0, Some(alpha(hexc(0), if hover { 0.65 } else { 0.4 })), Some(alpha(hexc(0xffffff), 0.85)))?;
+                }
+                self.hit(rc(r.right - 30.0, r.top, r.right, r.top + 30.0), Act::Tick(k));
+            }
         }
         Ok(())
     }
 
-    /// The colour wheel on the "custom colour" dot.
     fn wheel(&self, t: &ID2D1RenderTarget, x: f32, y: f32, r: f32) -> Result<()> {
         unsafe {
             for k in 0..12 {
@@ -1632,6 +1841,22 @@ fn pick_photo(owner: HWND, s: &Settings) -> Option<Settings> {
     Some(n)
 }
 
+/// Asks for a photo, puts it on the desktop and shows it in the gallery.
+fn choose_photo(owner: HWND, s: &Settings) {
+    let Some(n) = pick_photo(owner, s) else { return };
+    apply(n);
+    UI.with(|u| {
+        if let Some(u) = u.borrow_mut().as_mut() {
+            u.looking = Pic::Own.id();
+            let own = u.pics.len() - 1;
+            u.thumbs[own] = None;
+            if !u.todo.contains(&own) {
+                u.todo.push(own);
+            }
+        }
+    });
+}
+
 fn set_hex_text(c: [f32; 3]) {
     let Some(hex) = UI.with(|u| {
         u.borrow_mut().as_mut().map(|u| {
@@ -1718,7 +1943,7 @@ fn act(a: Act, r: R, x: f32, y: f32) {
             let opt = UI.with(|u| {
                 u.borrow().as_ref().and_then(|u| match &u.rows[row].ctl {
                     Ctl::Seg(o) => o.get(k).map(|o| (u.rows[row].key, o.0)),
-                    Ctl::Pictures => ROTATE.get(k).map(|o| ("rotate", o.0)),
+                    Ctl::Gallery => ROTATE.get(k).map(|o| ("rotate", o.0)),
                     _ => None,
                 })
             });
@@ -1737,6 +1962,10 @@ fn act(a: Act, r: R, x: f32, y: f32) {
                 if v != "off" {
                     n.monitor_style = v.into();
                 }
+                apply(n);
+            } else if let Some(("look", v)) = opt {
+                let mut n = s.clone();
+                look(v, &mut n);
                 apply(n);
             } else if let Some((key, v)) = opt {
                 apply(with(&s, key, typed(&value(&s, key), v)));
@@ -1827,29 +2056,51 @@ fn act(a: Act, r: R, x: f32, y: f32) {
             }
             apply(n);
         }
-        Act::Cal(k) => {
-            if let Some(&i) = crate::calligraphy::everyday().get(k) {
-                let mut n = s.clone();
-                n.scene = format!("cal:{}", crate::assets::CALLIGRAPHY[i].id);
-                n.rotate = "keep".into();
-                apply(n);
+        Act::Filter(k) => UI.with(|u| {
+            if let Some(u) = u.borrow_mut().as_mut() {
+                u.filter = k;
+            }
+        }),
+        Act::Tile(k) => {
+            let picked = UI.with(|u| {
+                u.borrow_mut().as_mut().map(|u| {
+                    u.looking = u.pics[k].id();
+                    u.pics[k]
+                })
+            });
+            if picked == Some(Pic::Own) && !has_own_photo(&s) {
+                choose_photo(hwnd, &s);
             }
         }
-        Act::Thumb(k) => {
-            let scenes = crate::assets::SCENES;
-            if k < scenes.len() {
-                let mut n = s.clone();
-                n.scene = scenes[k].id.into();
+        Act::Choose => choose_photo(hwnd, &s),
+        Act::Tick(_) | Act::Keep | Act::Use => {
+            let id = UI.with(|u| u.borrow().as_ref().map(|u| u.pics[if let Act::Tick(k) = a { k } else { u.looked_at(&s) }].id()));
+            let Some(id) = id else { return };
+            let mut n = s.clone();
+            if a == Act::Use {
+                n.scene = id;
                 n.rotate = "keep".into();
-                apply(n);
-            } else if !s.custom_photo.is_empty() && s.scene != "custom" && std::path::Path::new(&s.custom_photo).exists() {
-                let mut n = s.clone();
-                n.scene = "custom".into();
-                n.rotate = "keep".into();
-                apply(n);
-            } else if let Some(n) = pick_photo(hwnd, &s) {
-                apply(n);
+            } else if n.rotation.contains(&id) {
+                n.rotation.retain(|x| *x != id);
+            } else {
+                n.rotation.push(id);
+                // in the gallery's order, so "every day" goes through them as they are shown
+                let order: Vec<String> = gallery::all().into_iter().map(Pic::id).collect();
+                n.rotation.sort_by_key(|x| order.iter().position(|o| o == x).unwrap_or(usize::MAX));
             }
+            apply(n);
+        }
+        Act::Writing => {
+            let mut n = s.clone();
+            n.calligraphy = !n.calligraphy;
+            apply(n);
+            UI.with(|u| {
+                if let Some(u) = u.borrow_mut().as_mut() {
+                    // the small pictures change too
+                    let again: Vec<usize> = (0..u.pics.len()).filter(|&k| u.pics[k].drawing().is_some_and(|d| d.art.is_some()) && !u.todo.contains(&k)).collect();
+                    u.todo.extend(again);
+                }
+            });
         }
         Act::Dot(k) => {
             let mut n = s.clone();
@@ -1975,6 +2226,8 @@ unsafe fn create(hwnd: HWND) -> Result<Ui> {
 
     let edit_brush = CreateSolidBrush(colorref(theme(dark, [0.0; 3]).ctl));
     let section = START.with(|s| s.replace(0));
+    let mut pics = gallery::all();
+    pics.push(Pic::Own);
     Ok(Ui {
         hwnd,
         scale,
@@ -1985,9 +2238,13 @@ unsafe fn create(hwnd: HWND) -> Result<Ui> {
         ui_font,
         disp_font,
         fonts: RefCell::new(HashMap::new()),
-        thumbs: vec![],
-        cal_thumbs: vec![],
-        custom_thumb: RefCell::new(None),
+        thumbs: vec![None; pics.len()],
+        todo: (0..pics.len()).collect(),
+        pics,
+        big: None,
+        looking: String::new(),
+        filter: 0,
+        gallery_seen: Cell::new(false),
         rows: rows(),
         section,
         query: String::new(),
@@ -2056,31 +2313,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let wa = mi.rcWork;
             let _ = SetWindowPos(hwnd, None, wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, SWP_NOZORDER);
             set_dark_title(hwnd, dark);
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
+            if !HIDDEN.with(|h| h.get()) {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
             SetTimer(Some(hwnd), TIMER_STATUS, 3000, None);
-            let _ = PostMessageW(Some(hwnd), WM_THUMBS, WPARAM(0), LPARAM(0));
             LRESULT(0)
         }
-        WM_THUMBS => {
-            // Small pictures for the Picture section, decoded once the window is showing.
-            let thumbs: Vec<IWICBitmap> = crate::assets::SCENES
-                .iter()
-                .filter_map(|s| crate::render::load_photo(&crate::render::Photo::Embedded(s.jpg), 192, 108, "none", false, false, 0).ok().map(|x| x.0))
-                .collect();
-            // the calligraphy scenes are drawn small, the same way the wallpaper draws them
-            let en = crate::settings::Settings::load().font_en;
-            let cal_thumbs: Vec<IWICBitmap> = crate::calligraphy::everyday()
-                .into_iter()
-                .filter_map(|i| crate::render::load_photo(&crate::render::Photo::Calligraphy(i, false, en.clone()), 192, 108, "none", false, false, 0).ok().map(|x| x.0))
-                .collect();
-            UI.with(|u| {
-                if let Some(u) = u.borrow_mut().as_mut() {
-                    u.thumbs = thumbs;
-                    u.cal_thumbs = cal_thumbs;
-                }
-            });
-            redraw();
+        // One picture of the gallery at a time, after the window has painted and while the
+        // mouse and keyboard are quiet (Windows sends timers last).
+        WM_TIMER if wp.0 == TIMER_PICTURES => {
+            let _ = KillTimer(Some(hwnd), TIMER_PICTURES);
+            if UI.with(|u| u.borrow_mut().as_mut().map(|u| u.make_one())).unwrap_or(false) {
+                redraw();
+            }
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
@@ -2098,6 +2344,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             let _ = EndPaint(hwnd, &ps);
             place_edits();
+            let s = current();
+            if UI.with(|u| u.try_borrow().ok().and_then(|b| b.as_ref().map(|u| u.needs_pictures(&s)))).unwrap_or(false) {
+                SetTimer(Some(hwnd), TIMER_PICTURES, 10, None);
+            }
             LRESULT(0)
         }
         WM_CTLCOLOREDIT => {
@@ -2284,6 +2534,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), TIMER_STATUS);
+            let _ = KillTimer(Some(hwnd), TIMER_PICTURES);
             if let Some(ui) = UI.with(|u| u.borrow_mut().take()) {
                 let _ = DeleteObject(ui.edit_font.into());
                 let _ = DeleteObject(ui.edit_brush.into());
@@ -2391,4 +2642,51 @@ fn identify() {
             }
         }
     }
+}
+
+// ---------------- a page as a file ----------------
+
+/// Draws a page to a PNG without showing the window, for checking the layout. `clicks` are
+/// points on the page ("x,y;x,y"), clicked in turn before it is drawn.
+pub fn snapshot(path: &str, section: usize, scroll: f32, clicks: &str) -> Result<()> {
+    HIDDEN.with(|h| h.set(true));
+    open_at(section);
+    let paint = |save: Option<&str>| -> Result<()> {
+        UI.with(|u| unsafe {
+            let b = u.borrow();
+            let Some(ui) = b.as_ref() else { return Ok(()) };
+            let (w, h) = ((WIN_W * ui.scale) as i32, (WIN_H * ui.scale) as i32);
+            let dc = CreateCompatibleDC(None);
+            let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            let mut bits = std::ptr::null_mut();
+            let bmp = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let old = SelectObject(dc, bmp.into());
+            let mut done = ui.paint(dc);
+            let _ = GdiFlush();
+            if let (Ok(()), Some(path)) = (&done, save) {
+                done = crate::render::save_bgrx(path, w as u32, h as u32, std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize));
+            }
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(dc);
+            done
+        })
+    };
+    let settle = || while UI.with(|u| u.borrow_mut().as_mut().map(|u| u.gallery_seen.get() && u.make_one())).unwrap_or(false) {};
+    UI.with(|u| {
+        if let Some(u) = u.borrow_mut().as_mut() {
+            u.scroll = scroll;
+        }
+    });
+    paint(None)?;
+    for c in clicks.split(';').filter(|c| !c.is_empty()) {
+        let mut p = c.split(',').filter_map(|v| v.trim().parse::<f32>().ok());
+        let (x, y) = (p.next().unwrap_or(0.0), p.next().unwrap_or(0.0));
+        if let Some((a, r)) = UI.with(|u| u.borrow().as_ref().and_then(|u| u.hit_at(x, y))) {
+            act(a, r, x, y);
+        }
+        paint(None)?;
+    }
+    settle();
+    paint(Some(path))
 }

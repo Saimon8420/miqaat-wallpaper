@@ -14,10 +14,12 @@ mod app;
 mod assets;
 mod content;
 mod desktop;
-mod calligraphy;
+mod drawn;
 mod extras;
+mod gallery;
 mod hijri;
 mod i18n;
+mod pictures;
 mod install;
 mod light;
 mod render;
@@ -47,6 +49,7 @@ const TIMER_SECOND: usize = 2;
 const TIMER_MONITOR: usize = 3;
 const TIMER_ATTACH: usize = 4;
 const TIMER_RETRY: usize = 5;
+const TIMER_TURN: usize = 26;
 const TIMER_PEEK: usize = 6;
 const WM_TIMES: u32 = WM_APP + 2;
 const WM_SHOW_SETTINGS: u32 = WM_APP + 3;
@@ -199,7 +202,10 @@ pub fn apply_settings(n: Settings) {
     if old.autostart != n.autostart {
         install::set_autostart(n.autostart);
     }
-    if old.scene != n.scene || old.rotate != n.rotate {
+    if old.rest_every != n.rest_every {
+        with_app(|a| a.rested_at = times::utc_seconds());
+    }
+    if old.scene != n.scene || old.rotate != n.rotate || old.rotation != n.rotation {
         with_app(|a| a.scene_offset = 0);
     }
     if old.times_key() != n.times_key() {
@@ -502,6 +508,36 @@ fn run_update(url: String) {
     });
 }
 
+/// Seconds since the mouse or keyboard was last used.
+fn idle_seconds() -> i64 {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    unsafe {
+        let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if GetLastInputInfo(&mut i).as_bool() { GetTickCount().wrapping_sub(i.dwTime) as i64 / 1000 } else { 0 }
+    }
+}
+
+/// While a long reminder is on screen, its Arabic and its meaning change places every 30 seconds.
+fn arm_turns() {
+    let change = with_app(|a| {
+        let on = a.renderer.as_ref().is_some_and(|r| r.turning.get());
+        (std::mem::replace(&mut a.turning, on) != on).then_some(on)
+    })
+    .flatten();
+    unsafe {
+        match change {
+            Some(true) => {
+                SetTimer(Some(ctl()), TIMER_TURN, 30_050, None);
+            }
+            Some(false) => {
+                let _ = KillTimer(Some(ctl()), TIMER_TURN);
+            }
+            None => {}
+        }
+    }
+}
+
 fn tick() {
     ensure_times();
     ensure_events();
@@ -509,7 +545,17 @@ fn tick() {
     let pause_fs = with_app(|a| a.s.pause_fullscreen).unwrap_or(true);
     let busy = pause_fs && fullscreen_busy();
     let was_busy = with_app(|a| std::mem::replace(&mut a.busy, busy)).unwrap_or(false);
-    let notes = with_app(|a| a.due_notifications()).unwrap_or_default();
+    let full = fullscreen_busy();
+    let notes = with_app(|a| {
+        let mut n = a.due_notifications();
+        n.extend(a.due_third());
+        let every = a.s.rest_every;
+        if extras::rest_due(times::utc_seconds(), &mut a.rested_at, every, idle_seconds(), full) {
+            n.push(extras::rest_note(a.lang()));
+        }
+        n
+    })
+    .unwrap_or_default();
     for (title, body) in notes {
         tray::notify(ctl(), &title, &body);
     }
@@ -673,6 +719,7 @@ unsafe extern "system" fn wall_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             })
             .flatten();
             let _ = EndPaint(hwnd, &ps);
+            arm_turns();
             let r = ps.rcPaint;
             if (r.right - r.left) as i64 * (r.bottom - r.top) as i64 > 600_000 {
                 trim_memory();
@@ -743,6 +790,15 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     }
                 }
                 TIMER_PEEK => catch_up(),
+                TIMER_TURN => {
+                    if with_app(|a| !a.busy && !a.paused).unwrap_or(false) {
+                        if panel_hidden() {
+                            skip_repaint(1);
+                        } else {
+                            with_app(|a| a.panel_rects()).unwrap_or_default().into_iter().for_each(|r| invalidate(Some(r)));
+                        }
+                    }
+                }
                 TIMER_ATTACH => {
                     let _ = KillTimer(Some(hwnd), TIMER_ATTACH);
                     attach();
@@ -794,14 +850,13 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 WM_LBUTTONDBLCLK => settings_ui::open(),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     let (paused, credit, source) = with_app(|a| {
-                        let custom = a.s.scene == "custom";
-                        match a.scene_key.get(a.primary).copied().unwrap_or(app::Pic::Photo(0)) {
-                            app::Pic::Cal(i) => (a.paused, format!("Calligraphy · {}", assets::CALLIGRAPHY[i].name), String::new()),
-                            app::Pic::Photo(_) if custom => (a.paused, "your own photo".to_string(), String::new()),
-                            app::Pic::Photo(i) => {
+                        match a.scene_key.get(a.primary).map(|v| v.pic).unwrap_or(gallery::Pic::Photo(0)) {
+                            gallery::Pic::Photo(i) => {
                                 let s = &assets::SCENES[i];
-                                (a.paused, format!("{} · {}", s.name, s.credit), s.source.to_string())
+                                (a.paused, format!("Photo: {} · {}", s.name, s.credit), s.source.to_string())
                             }
+                            gallery::Pic::Own => (a.paused, "Photo: your own".to_string(), String::new()),
+                            pic => (a.paused, format!("Picture: {}", pic.name()), String::new()),
                         }
                     })
                     .unwrap_or((false, String::new(), String::new()));
@@ -816,15 +871,15 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         tray::CMD_SETTINGS => settings_ui::open(),
                         tray::CMD_NEXT_SCENE => {
                             with_app(|a| {
-                                if let (Some(id), "keep") = (a.s.scene.strip_prefix("cal:"), a.s.rotate.as_str()) {
-                                    let list = calligraphy::everyday();
-                                    let k = calligraphy::index(id).and_then(|i| list.iter().position(|&x| x == i)).map(|k| (k + 1) % list.len()).unwrap_or(0);
-                                    a.s.scene = format!("cal:{}", assets::CALLIGRAPHY[list[k]].id);
-                                    a.s.save();
-                                } else if a.s.scene == "custom" || a.s.rotate == "keep" {
-                                    let n = assets::SCENES.len();
-                                    let i = assets::SCENES.iter().position(|x| x.id == a.s.scene).map(|i| (i + 1) % n).unwrap_or(0);
-                                    a.s.scene = assets::SCENES[i].id.into();
+                                if a.s.rotate == "keep" {
+                                    // the next of the ones ticked in the gallery, or of all of them
+                                    let mut list: Vec<String> = a.s.rotation.iter().filter(|id| gallery::find(id, 0).is_some_and(|p| p != gallery::Pic::Own)).cloned().collect();
+                                    if list.len() < 2 {
+                                        list = gallery::all().into_iter().map(|p| p.id()).collect();
+                                    }
+                                    let k = list.iter().position(|id| *id == a.s.scene).map(|k| (k + 1) % list.len()).unwrap_or(0);
+                                    a.s.scene = list[k].clone();
+                                    a.scene_offset = 0;
                                     a.s.save();
                                 } else {
                                     a.scene_offset += 1;
@@ -936,11 +991,12 @@ fn snapshot(args: &[String], out: &str) -> windows::core::Result<()> {
     let mut a = App::new(s);
     a.monitors = vec![RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 }];
     a.work = a.monitors.clone();
+    a.fake_day = arg_after(args, "--day").and_then(|v| v.parse().ok());
     let key = a.wanted_key();
     a.month = times::cached(&key).or_else(|| {
         let (days, _) = a.now();
         let (y, m, _) = times::civil_from_days(days);
-        times::fetch(a.s.lat, a.s.lng, &a.s.method, &a.s.madhab, y, m).ok()
+        times::fetch(a.s.lat, a.s.lng, &a.s.method, &a.s.madhab, y, m).map_err(|e| eprintln!("prayer times: {e}")).ok()
     });
     if a.s.show_monitor {
         let mut m = sysmon::Monitor::new();
@@ -950,6 +1006,7 @@ fn snapshot(args: &[String], out: &str) -> windows::core::Result<()> {
         }
         a.sysmon = Some(m);
     }
+    // `--day 20829`: another day, counted from 1970 (Ramadan, Eid).
     // `--at 17:30`: show another hour of today (clock, light, next prayer, reminder).
     // --at HH:MM or HH:MM:SS
     a.fake_now = arg_after(args, "--at").and_then(|v| {
@@ -974,6 +1031,13 @@ fn main() -> windows::core::Result<()> {
 
     if let Some(out) = arg_after(&args, "--snapshot") {
         return snapshot(&args, out);
+    }
+    if let Some(out) = arg_after(&args, "--snapshot-settings") {
+        let mut a = App::new(overrides(Settings::load(), &args));
+        a.month = times::cached(&a.wanted_key());
+        APP.with(|x| *x.borrow_mut() = Some(a));
+        let n = |k: &str| arg_after(&args, k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        return settings_ui::snapshot(out, n("--section") as usize, n("--scroll"), arg_after(&args, "--click").map(String::as_str).unwrap_or(""));
     }
     if has("--check-update") {
         check_update_child();

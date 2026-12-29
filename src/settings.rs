@@ -27,7 +27,12 @@ pub struct Settings {
     // Appearance
     pub scene: String,
     pub custom_photo: String,
+    /// "keep", "daily" or "prayer".
     pub rotate: String,
+    /// The pictures that take turns, by id.
+    pub rotation: Vec<String>,
+    /// The hand-drawn writing on the drawn pictures.
+    pub calligraphy: bool,
     pub shade: u32,
     pub side: String,
     pub show_next: bool,
@@ -105,6 +110,17 @@ pub struct Settings {
     // 1.1.3: features
     pub show_fasting: bool,
     pub show_qibla: bool,
+    /// The three short times with no voluntary prayer (sunrise, midday, sunset).
+    pub show_waits: bool,
+    /// When the last third of the night starts.
+    pub show_third: bool,
+    pub notify_third: bool,
+    /// Rest-your-eyes notification every N minutes (0 = off).
+    pub rest_every: u32,
+    /// Ramadan: the iftar and suhoor countdown leads.
+    pub ramadan_mode: bool,
+    /// For ten minutes at each prayer time, only the prayer's name.
+    pub prayer_moment: bool,
     pub show_event: bool,
     /// Minutes before each prayer for a reminder notification (0 = off).
     pub notify_before: u32,
@@ -143,6 +159,8 @@ impl Default for Settings {
             scene: "kaaba".into(),
             custom_photo: String::new(),
             rotate: "daily".into(),
+            rotation: crate::gallery::everyday(),
+            calligraphy: true,
             shade: 70,
             side: "right".into(),
             show_next: true,
@@ -198,6 +216,12 @@ impl Default for Settings {
             dividers: true,
             show_fasting: true,
             show_qibla: true,
+            show_waits: true,
+            show_third: true,
+            notify_third: false,
+            rest_every: 0,
+            ramadan_mode: true,
+            prayer_moment: true,
             show_event: true,
             notify_before: 10,
             jumuah: true,
@@ -220,10 +244,17 @@ pub fn data_dir() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        std::fs::read_to_string(data_dir().join("settings.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        std::fs::read_to_string(data_dir().join("settings.json")).ok().and_then(|s| Self::parse(&s)).unwrap_or_default()
+    }
+
+    /// Reads saved settings; ones from before 1.6 have no rotation yet and may name an old picture.
+    fn parse(text: &str) -> Option<Self> {
+        let raw: serde_json::Value = serde_json::from_str(text).ok()?;
+        let mut s: Settings = serde_json::from_value(raw.clone()).ok()?;
+        if raw.get("rotation").is_none() {
+            (s.scene, s.rotation) = crate::gallery::migrate(&s.scene);
+        }
+        Some(s)
     }
 
     pub fn save(&self) {
@@ -238,6 +269,18 @@ impl Settings {
         self.kinds.iter().any(|k| k == kind)
     }
 
+    /// Nothing is shown but the picture.
+    pub fn bare(&self) -> bool {
+        !(self.show_clock || self.show_next || self.show_reminder || self.show_special || self.show_times || self.show_monitor)
+            && !(self.show_fasting || self.show_qibla || self.show_event || self.show_waits || self.show_third)
+            && !(self.show_weekday || self.show_hijri || self.show_date || self.show_city)
+    }
+
+    /// In the centre layout the text would sit on the writing, so the writing steps aside.
+    pub fn writing_fits(&self) -> bool {
+        self.calligraphy && (self.layout != "centre" || self.bare())
+    }
+
     /// Fields that change which prayer times are fetched.
     pub fn times_key(&self) -> (String, String, String) {
         (format!("{:.4},{:.4}", self.lat, self.lng), self.method.clone(), self.madhab.clone())
@@ -246,9 +289,38 @@ impl Settings {
     /// Fields that change the decoded pictures or fonts (anything else is just a repaint).
     pub fn look_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-            self.scene, self.custom_photo, self.rotate, self.effect, self.grain, self.monitors, self.font_ar, self.font_bn, self.font_en, self.behind,
-            self.clock_font, self.clock_style, self.glass_blur, self.side, self.layout, self.occasions
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            self.custom_photo, self.effect, self.grain, self.monitors, self.font_ar, self.font_bn, self.font_en, self.behind,
+            self.clock_font, self.clock_style, self.glass_blur, self.side, self.layout, self.writing_fits(), self.bare()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_settings_keep_working() {
+        let s = Settings::parse(r#"{"scene":"cal:night-caravan","rotate":"keep","side":"left"}"#).unwrap();
+        assert_eq!((s.scene.as_str(), s.side.as_str(), s.calligraphy), ("cal:moonlit-dunes", "left", true));
+        // a photo rotation stays a photo rotation
+        let s = Settings::parse(r#"{"scene":"aqsa","rotate":"daily"}"#).unwrap();
+        assert_eq!((s.scene.as_str(), s.rotation.len()), ("aqsa", 20));
+        // an empty rotation the user made stays empty
+        let s = Settings::parse(r#"{"scene":"live:old-city","rotation":[]}"#).unwrap();
+        assert!(s.rotation.is_empty() && s.scene == "live:old-city");
+    }
+
+    #[test]
+    fn only_the_picture_is_bare() {
+        let mut s = Settings::default();
+        assert!(!s.bare());
+        crate::settings_ui::look("picture", &mut s);
+        assert!(s.bare() && s.writing_fits());
+        crate::settings_ui::look("calm", &mut s);
+        assert!(!s.bare() && s.show_clock && s.show_reminder && !s.show_times);
+        crate::settings_ui::look("full", &mut s);
+        assert!(s.show_times && s.show_monitor && s.show_waits);
     }
 }

@@ -2,6 +2,7 @@
 //! turning all of it into a `Frame` to draw.
 
 use crate::content::{Item, Picker};
+use crate::gallery::{self, Pic, Room, View, Writing};
 use crate::hijri::{self, Hijri};
 use crate::i18n::{self, Lang};
 use crate::render::{Frame, Photo, Renderer, Style};
@@ -11,13 +12,6 @@ use crate::times::{self, Day, Month};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
-
-/// What a monitor shows: one of the built-in photos or a calligraphy scene.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pic {
-    Photo(usize),
-    Cal(usize),
-}
 
 pub struct App {
     pub s: Settings,
@@ -49,12 +43,18 @@ pub struct App {
     /// Repaints skipped while windows covered the text panel: 0 none, 1 the panel, 2 everything.
     pub stale: u8,
     pub light_key: [i32; 5],
-    pub scene_key: Vec<Pic>,
+    pub scene_key: Vec<View>,
     pub scene_offset: usize,
     pub notified: Vec<(i64, usize)>,
     pub user_wallpaper: String,
     /// Pretend it is this second of the day (snapshots of other hours).
     pub fake_now: Option<u32>,
+    /// Pretend it is this day (snapshots of Ramadan and Eid).
+    pub fake_day: Option<i64>,
+    /// A long reminder is taking turns, so the timer for it is running.
+    pub turning: bool,
+    /// When the eyes last had a rest, or the PC was left alone (seconds since 1970).
+    pub rested_at: i64,
     /// Days until Ramadan, Eid al-Fitr and Eid al-Adha, and the city day they were fetched for.
     pub events: Option<(i64, [i64; 3])>,
     pub events_fetching: bool,
@@ -126,6 +126,9 @@ impl App {
             notified: vec![],
             user_wallpaper: String::new(),
             fake_now: None,
+            fake_day: None,
+            turning: false,
+            rested_at: times::utc_seconds(),
             // last known answer, so the line shows at once after a restart or with no network
             events: std::fs::read_to_string(crate::settings::data_dir().join("events.json")).ok().and_then(|t| serde_json::from_str(&t).ok()),
             events_fetching: false,
@@ -146,7 +149,7 @@ impl App {
     /// City-local (days since 1970, second of day).
     pub fn now(&self) -> (i64, u32) {
         let (days, sec) = times::local_now(self.offset());
-        (days, self.fake_now.unwrap_or(sec))
+        (self.fake_day.unwrap_or(days), self.fake_now.unwrap_or(sec))
     }
 
     /// The month key the city's current date needs.
@@ -177,66 +180,112 @@ impl App {
 
     // ---------- pictures ----------
 
-    /// Which picture each monitor shows. On Ramadan and Eid days the calligraphy scene for the
-    /// day comes first; otherwise the chosen photo or calligraphy, rotating within its own set.
-    pub fn scenes_now(&self) -> Vec<Pic> {
+    /// The prayer whose first ten minutes these are, if the wallpaper steps aside for it.
+    pub fn moment(&self) -> Option<usize> {
+        if !self.s.prayer_moment || self.s.bare() {
+            return None;
+        }
+        let (days, sec) = self.now();
+        let (d, now) = (self.day(days)?, sec / 60);
+        [0usize, 2, 3, 4, 5].into_iter().find(|&i| (d.minutes[i]..d.minutes[i] + 10).contains(&now))
+    }
+
+    /// Which of the seven skies a live place has now.
+    fn sky(&self) -> usize {
+        let (days, sec) = self.now();
+        gallery::sky(sec / 60, &self.day(days).map(|d| d.minutes).unwrap_or([300, 360, 720, 930, 1080, 1170]))
+    }
+
+    /// Which picture each monitor shows. On Ramadan and Eid days the picture for the day comes
+    /// first; otherwise the chosen one, or the next one of the rotation. For ten minutes at each
+    /// prayer time the screens with the clock show a live place with "Allahu Akbar" instead.
+    pub fn scenes_now(&self) -> Vec<View> {
         let (days, sec) = self.now();
         let count = self.monitors.len().max(1);
-        if self.s.occasions {
-            if let Some(i) = self.hijri(days).and_then(|h| crate::calligraphy::occasion(h.month, h.day)) {
-                return vec![Pic::Cal(i); count];
+        let sky = self.sky();
+        let today = if self.s.occasions { self.hijri(days).and_then(|h| gallery::occasion(h.month, h.day)) } else { None };
+        let keep = self.s.rotate == "keep";
+        let view = |pic: Pic| {
+            // "Blessed Eid" on an ordinary day would be odd, so in a rotation such a picture
+            // comes without its writing; chosen by hand it keeps it
+            let fits = keep || today.is_some() || !pic.drawing().is_some_and(|p| p.occasion);
+            let own = self.s.writing_fits() && fits && pic.drawing().is_some_and(|p| p.art.is_some());
+            View { pic, writing: if own { Writing::Own } else { Writing::None } }
+        };
+        let mut views = if let Some(pic) = today {
+            vec![view(pic); count]
+        } else {
+            let chosen = gallery::find(&self.s.scene, sky).unwrap_or(Pic::Photo(0));
+            let mut list: Vec<Pic> = if keep { gallery::all().into_iter().map(|p| if let Pic::Live(i, _) = p { Pic::Live(i, sky) } else { p }).collect() } else { self.s.rotation.iter().filter_map(|id| gallery::find(id, sky)).collect() };
+            list.retain(|p| *p != Pic::Own || self.own_photo());
+            if list.is_empty() || (keep && !list.contains(&chosen)) {
+                list.insert(0, chosen);
+            }
+            let n = list.len();
+            let base = match self.s.rotate.as_str() {
+                "daily" => days.rem_euclid(n as i64) as usize,
+                "prayer" => {
+                    let part = self.day(days).map(|d| d.minutes.iter().filter(|&&m| m <= sec / 60).count()).unwrap_or(0);
+                    ((days * 7 + part as i64).rem_euclid(n as i64)) as usize
+                }
+                _ => list.iter().position(|p| *p == chosen).unwrap_or(0),
+            };
+            (0..count).map(|k| view(list[(base + self.scene_offset + if self.s.monitors == "different" { k } else { 0 }) % n])).collect()
+        };
+        if let Some(prayer) = self.moment() {
+            let skies = [0, 0, 2, 3, 4, 5];
+            for k in self.panel_monitors() {
+                if let Some(v) = views.get_mut(k) {
+                    *v = View { pic: Pic::Live(gallery::moment_place(&self.s.scene, prayer), skies[prayer]), writing: Writing::Takbir };
+                }
             }
         }
-        let cal = self.s.scene.strip_prefix("cal:");
-        // a Ramadan or Eid scene named directly (only to preview it) is shown as it is
-        if let Some(i) = cal.and_then(crate::calligraphy::index).filter(|&i| crate::assets::CALLIGRAPHY[i].occasion) {
-            return vec![Pic::Cal(i); count];
-        }
-        let list: Vec<Pic> = match cal {
-            Some(_) => crate::calligraphy::everyday().into_iter().map(Pic::Cal).collect(),
-            None => (0..crate::assets::SCENES.len()).map(Pic::Photo).collect(),
-        };
-        let n = list.len();
-        let base = match self.s.rotate.as_str() {
-            "daily" => days.rem_euclid(n as i64) as usize,
-            "prayer" => {
-                let part = self.day(days).map(|d| d.minutes.iter().filter(|&&m| m <= sec / 60).count()).unwrap_or(0);
-                ((days * 7 + part as i64).rem_euclid(n as i64)) as usize
-            }
-            _ => match cal {
-                Some(id) => crate::calligraphy::index(id).and_then(|i| list.iter().position(|p| *p == Pic::Cal(i))).unwrap_or(0),
-                None => crate::assets::SCENES.iter().position(|x| x.id == self.s.scene).unwrap_or(0),
-            },
-        };
-        (0..count).map(|k| list[(base + self.scene_offset + if self.s.monitors == "different" { k } else { 0 }) % n]).collect()
+        views
     }
 
-    /// The calligraphy scene on the main screen, if one is showing.
-    pub fn calligraphy_now(&self) -> Option<&'static crate::assets::Calligraphy> {
+    fn own_photo(&self) -> bool {
+        !self.s.custom_photo.is_empty() && std::path::Path::new(&self.s.custom_photo).exists()
+    }
+
+    /// Screens other than the main one keep the user's normal wallpaper.
+    fn keeps_wallpaper(&self, k: usize) -> bool {
+        self.s.monitors == "main" && k != self.primary && std::path::Path::new(&self.user_wallpaper).exists()
+    }
+
+    /// The drawing behind the clock panel, if it isn't a photo.
+    pub fn drawing_now(&self) -> Option<&'static crate::pictures::Picture> {
+        let k = self.panel_monitors().first().copied().unwrap_or(0);
         let scenes = if self.scene_key.is_empty() { self.scenes_now() } else { self.scene_key.clone() };
-        match scenes.get(self.primary).or(scenes.first()) {
-            Some(Pic::Cal(i)) => crate::assets::CALLIGRAPHY.get(*i),
-            _ => None,
+        let v = scenes.get(k).or(scenes.first())?;
+        if self.keeps_wallpaper(k) && v.writing != Writing::Takbir {
+            return None;
         }
+        v.pic.drawing()
     }
 
-    fn photos(&self, scenes: &[Pic]) -> Vec<(Photo, u32, u32)> {
-        // mirror a scene when the clock is on the left, so its lettering stays on the free side
-        let flip = self.s.side == "left" && matches!(self.s.layout.as_str(), "column" | "corner");
-        let custom = self.s.scene == "custom" && std::path::Path::new(&self.s.custom_photo).exists();
+    fn photos(&self, scenes: &[View]) -> Vec<(Photo, u32, u32)> {
+        // a drawing makes room for the clock: moved left, or mirrored when the clock is there
+        let left = self.s.side == "left";
+        let panels = if self.s.bare() { vec![] } else { self.panel_monitors() };
         self.monitors
             .iter()
             .enumerate()
             .map(|(k, m)| {
                 let size = ((m.right - m.left).max(1) as u32, (m.bottom - m.top).max(1) as u32);
-                let src = if self.s.monitors == "main" && k != self.primary && std::path::Path::new(&self.user_wallpaper).exists() {
+                let v = scenes[k];
+                let takbir = v.writing == Writing::Takbir;
+                let src = if self.keeps_wallpaper(k) && !takbir {
                     Photo::File(self.user_wallpaper.clone())
                 } else {
-                    match scenes[k] {
-                        Pic::Cal(i) => Photo::Calligraphy(i, flip, self.s.font_en.clone()),
-                        Pic::Photo(_) if custom => Photo::File(self.s.custom_photo.clone()),
-                        Pic::Photo(i) => Photo::Embedded(crate::assets::SCENES[i].jpg),
-                    }
+                    let room = match () {
+                        // the prayer moment has its own column, on the panel's side
+                        _ if takbir && left => Room::Left,
+                        _ if takbir => Room::Right,
+                        _ if !panels.contains(&k) => Room::None,
+                        _ if left && matches!(self.s.layout.as_str(), "column" | "corner") => Room::Left,
+                        _ => Room::Right,
+                    };
+                    Photo::of(v, room, &self.s)
                 };
                 (src, size.0, size.1)
             })
@@ -246,7 +295,7 @@ impl App {
     /// (Re)builds the renderer when the pictures or fonts changed. Returns true if it did.
     pub fn ensure_renderer(&mut self) -> bool {
         let scenes = self.scenes_now();
-        let key = format!("{}|{:?}|{:?}", self.s.look_key(), scenes, self.monitors.iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect::<Vec<_>>());
+        let key = format!("{}|{:?}|{:?}|{:?}", self.s.look_key(), self.panel_monitors(), scenes, self.monitors.iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect::<Vec<_>>());
         if self.renderer.is_some() && key == self.look_key {
             return false;
         }
@@ -255,10 +304,10 @@ impl App {
         self.renderer = Renderer::new(&photos, &self.s.effect, self.s.grain, self.s.behind == "glass", self.s.glass_blur, &self.s.font_ar, &self.s.font_bn, &self.s.font_en, &self.clock_font_name())
             .map_err(|e| crate::log(&format!("renderer: {e}")))
             .ok();
-        if self.renderer.is_none() && self.s.scene == "custom" {
-            // A broken custom photo shouldn't leave a black desktop.
-            let fallback: Vec<_> = photos.iter().enumerate().map(|(k, p)| (Photo::Embedded(crate::assets::SCENES[if let Pic::Photo(i) = scenes[k] { i } else { 0 }].jpg), p.1, p.2)).collect();
-            self.renderer = Renderer::new(&fallback, &self.s.effect, self.s.grain, self.s.behind == "glass", self.s.glass_blur, &self.s.font_ar, &self.s.font_bn, &self.s.font_en, &self.clock_font_name()).ok();
+        if self.renderer.is_none() {
+            // A broken photo shouldn't leave a black desktop.
+            let safe: Vec<_> = photos.iter().map(|p| (if matches!(p.0, Photo::File(_)) { Photo::Embedded(crate::assets::SCENES[0].jpg) } else { p.0.clone() }, p.1, p.2)).collect();
+            self.renderer = Renderer::new(&safe, &self.s.effect, self.s.grain, self.s.behind == "glass", self.s.glass_blur, &self.s.font_ar, &self.s.font_bn, &self.s.font_en, &self.clock_font_name()).ok();
         }
         self.look_key = key;
         self.scene_key = scenes;
@@ -340,14 +389,20 @@ impl App {
             info_style: self.s.info_style.clone(),
             date_style: self.s.date_style.clone(),
             reminder_style: self.s.reminder_style.clone(),
+            veil: None,
+            bare: self.s.bare(),
         };
-        // A calligraphy scene brings its own text colour; on a light one the text is dark and
-        // nothing dark goes behind it. The accent stays the one the user picked — on a light
-        // scene a pale accent is darkened until it reads on the pale picture.
-        if let Some(c) = self.calligraphy_now() {
-            st.tone = crate::render::parse_hex(c.panel).unwrap_or(st.tone);
-            if crate::calligraphy::light(c) {
-                st.behind = "none".into();
+        // A drawing brings its own text colour and the colour of the soft panel behind the text;
+        // on a light one the text is dark. The accent stays the one the user picked, but on a
+        // light picture a pale accent is darkened until it reads.
+        if let Some(p) = self.drawing_now() {
+            st.tone = crate::render::parse_hex(p.ink).unwrap_or(st.tone);
+            st.veil = Some(p.veil);
+            if gallery::light(p) {
+                // dark glass under dark text can't be read
+                if st.behind == "glass" {
+                    st.behind = "shade".into();
+                }
                 st.shadow = 0;
                 let lum = |a: [f32; 3]| 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
                 let mut a = st.accent;
@@ -520,18 +575,33 @@ impl App {
         if self.s.show_qibla {
             tiles.push(crate::extras::qibla_tile(l, crate::extras::qibla(self.s.lat, self.s.lng)));
         }
-        let event = if self.s.show_event { self.events.and_then(|(d, e)| (d <= days && days - d < 30).then(|| e.map(|x| x - (days - d)))).and_then(|e| crate::extras::event(l, e)) } else { None };
-        let qibla = self.s.show_qibla.then(|| {
+        // The time-sensitive ones go first, and three fit side by side: the Qibla, then the next
+        // event, step aside while they show.
+        if self.s.show_third {
+            tiles.splice(0..0, self.third_tile(days, now));
+        }
+        if self.s.show_waits {
+            tiles.splice(0..0, self.wait_tile(days, now));
+        }
+        tiles.truncate(3);
+        let has_event = tiles.iter().any(|t| t.kind == 1);
+        let has_qibla = tiles.iter().any(|t| t.kind == 2);
+        let event = if self.s.show_event && has_event { self.events.and_then(|(d, e)| (d <= days && days - d < 30).then(|| e.map(|x| x - (days - d)))).and_then(|e| crate::extras::event(l, e)) } else { None };
+        let qibla = has_qibla.then(|| {
             let deg = crate::extras::qibla(self.s.lat, self.s.lng);
             (deg as f32, crate::extras::qibla_text(l, deg))
         });
 
         let saving = self.battery_saving();
         let mut light = crate::light::at(now, &minutes, self.s.night_dark.min(100) as f32 / 100.0, self.s.light_follows);
-        // A light calligraphy scene keeps its dark text readable: no night darkening on it. A dark
-        // one is already a night picture, so only a little, or its lettering turns grey.
-        if let Some(c) = self.calligraphy_now() {
-            light.dark = if crate::calligraphy::light(c) { 0.0 } else { light.dark.min(0.2) };
+        // A live place already has the sky of the hour. A light drawing keeps its dark text
+        // readable: no night darkening on it. A dark one is already a night picture, so only a
+        // little, or its writing turns grey.
+        if let Some(p) = self.drawing_now() {
+            light.dark = if gallery::light(p) { 0.0 } else { light.dark.min(0.1) };
+            if gallery::PLACE_IDS.contains(&p.id) {
+                light = crate::light::Light { dark: 0.0, tint: [0.0; 4] };
+            }
         }
         let zoom = if self.s.drift && !saving {
             let t = (times::utc_seconds() / 60) as f32 % 40.0 / 40.0;
@@ -548,7 +618,53 @@ impl App {
             _ => None,
         };
 
+        // Ramadan: the time left to iftar (or, after midnight, to the end of suhoor) leads, and
+        // the clock moves into the line under it.
+        let (mut clock, mut ampm, mut next, mut progress) = (clock, ampm, next, progress);
+        if self.s.ramadan_mode && h.map(|h| h.month) == Some(9) {
+            if let Some(d) = self.day(days) {
+                let [suhoor, iftar] = d.fast.unwrap_or([d.minutes[0].saturating_sub(10), d.minutes[4]]);
+                if now < iftar {
+                    let (to, left) = if now < suhoor { (0, suhoor - now) } else { (1, iftar - now) };
+                    let clock_now = format!("{clock} {ampm}");
+                    let at = self.time_text(if to == 0 { suhoor } else { iftar });
+                    let sep = if l == Lang::Ar { "، " } else { " · " };
+                    next = match (l, to) {
+                        (Lang::En, 0) => format!("until suhoor ends at {at}{sep}now {clock_now}"),
+                        (Lang::En, _) => format!("until iftar at {at}{sep}now {clock_now}"),
+                        (Lang::Bn, 0) => format!("সাহরির শেষ সময় {at}{sep}এখন {clock_now}"),
+                        (Lang::Bn, _) => format!("ইফতার {at}{sep}এখন {clock_now}"),
+                        (Lang::Ar, 0) => format!("حتى نهاية السحور {at}{sep}الآن {clock_now}"),
+                        (Lang::Ar, _) => format!("حتى الإفطار {at}{sep}الآن {clock_now}"),
+                    };
+                    clock = crate::extras::duration(l, left);
+                    ampm = String::new();
+                    progress = if to == 0 { 1.0 - left as f32 / suhoor.max(1) as f32 } else { (now - suhoor) as f32 / (iftar - suhoor).max(1) as f32 };
+                    tiles.retain(|t| t.kind != 0);
+                    let i = l as usize;
+                    let tile = |kind, label: [&str; 3], value: String, sub: [&str; 3]| crate::extras::Tile { kind, label: label[i].into(), value, sub: sub[i].into(), accent: false, progress: None, line: String::new() };
+                    if to == 1 {
+                        let next_suhoor = self.day(days + 1).and_then(|n| n.fast.map(|f| f[0])).unwrap_or(suhoor);
+                        tiles.insert(0, tile(0, ["Suhoor tomorrow", "আগামীকাল সাহরি", "سحور الغد"], self.time_text(next_suhoor), ["ends", "শেষ সময়", "ينتهي"]));
+                    }
+                    if self.s.show_qibla && tiles.len() < 3 && !tiles.iter().any(|t| t.kind == 2) {
+                        tiles.push(crate::extras::qibla_tile(l, crate::extras::qibla(self.s.lat, self.s.lng)));
+                    }
+                    tiles.truncate(3);
+                }
+            }
+        }
+
         Frame {
+            moment: self.moment().map(|i| {
+                let at = self.time_text(self.day(days).map(|d| d.minutes[i]).unwrap_or(now));
+                let city = if place.is_empty() { String::new() } else { format!("{}{place}", if l == Lang::Ar { "، " } else { " · " }) };
+                [i18n::phrase(l, "moment").to_string(), i18n::prayer(l, i).to_string(), format!("{at}{city}")]
+            }),
+            turn: match self.fake_now {
+                Some(s) => (s / 30 % 2) as u8,
+                None => ((times::utc_seconds() - self.reminder_at).max(0) / 30 % 2) as u8,
+            },
             clock,
             ampm,
             seconds,
@@ -583,6 +699,40 @@ impl App {
         self.hijri(days)
             .map(|h| h.month == 9 || hijri::special(h, times::weekday(days), self.lang()).map(|s| s.heads_up).unwrap_or(false))
             .unwrap_or(false)
+    }
+
+    fn time_text(&self, m: u32) -> String {
+        let (t, ap) = self.fmt_time(m % 1440);
+        if ap.is_empty() { t } else { format!("{t} {ap}") }
+    }
+
+    /// During one of the three short times with no voluntary prayer.
+    fn wait_tile(&self, days: i64, now: u32) -> Option<crate::extras::Tile> {
+        let d = self.day(days)?;
+        let (i, (a, b)) = crate::extras::waits(&d.minutes).into_iter().enumerate().find(|(_, (a, b))| (*a..*b).contains(&now))?;
+        Some(crate::extras::wait_tile(self.lang(), i, &self.time_text(b), (now - a) as f32 / (b - a) as f32))
+    }
+
+    /// From Isha to Fajr: when the last third of the night starts, then the time left in it.
+    fn third_tile(&self, days: i64, now: u32) -> Option<crate::extras::Tile> {
+        let d = self.day(days)?;
+        // far north in summer Isha comes after midnight
+        let isha = if d.minutes[5] < d.minutes[4] { d.minutes[5] + 1440 } else { d.minutes[5] };
+        let (maghrib, fajr, now) = if now >= isha {
+            (d.minutes[4], self.day(days + 1).map(|n| n.minutes[0]).unwrap_or(d.minutes[0]) + 1440, now)
+        } else if now < d.minutes[0] {
+            (self.day(days - 1).map(|p| p.minutes[4]).unwrap_or(d.minutes[4]), d.minutes[0] + 1440, now + 1440)
+        } else {
+            return None;
+        };
+        let start = crate::extras::last_third(maghrib, fajr);
+        let inside = now >= start;
+        Some(crate::extras::third_tile(
+            self.lang(),
+            &self.time_text(start),
+            inside.then(|| fajr - now),
+            inside.then(|| (now - start) as f32 / (fajr - start).max(1) as f32),
+        ))
     }
 
     /// The same as `fasting_line`, as a tile; while fasting it carries how much of the fast is done.
@@ -660,6 +810,9 @@ impl App {
 
     /// Parts of the screen that change every minute (client coordinates), one per panel.
     pub fn panel_rects(&self) -> Vec<RECT> {
+        if self.s.bare() {
+            return vec![];
+        }
         self.panel_monitors().into_iter().filter_map(|i| self.panel_rect(i)).collect()
     }
 
@@ -724,6 +877,25 @@ impl App {
         }
         self.notified.retain(|(d, _)| *d >= days - 1);
         out
+    }
+
+    /// The quiet note when the last third of the night starts, if it is switched on.
+    pub fn due_third(&mut self) -> Option<(String, String)> {
+        if !self.s.notify_third {
+            return None;
+        }
+        let (days, sec) = self.now();
+        let now = sec / 60;
+        let d = self.day(days)?.clone();
+        // the night that began yesterday, or (when Fajr is very early) the one that begins today
+        let last = crate::extras::last_third(self.day(days - 1).map(|p| p.minutes[4]).unwrap_or(d.minutes[4]), d.minutes[0] + 1440);
+        let next = crate::extras::last_third(d.minutes[4], self.day(days + 1).map(|n| n.minutes[0]).unwrap_or(d.minutes[0]) + 1440);
+        if (last != now + 1440 && next != now) || self.notified.contains(&(days, 30)) {
+            return None;
+        }
+        self.notified.push((days, 30));
+        let left = if next == now { d.minutes[0] + 1440 - now } else { d.minutes[0].saturating_sub(now) };
+        Some(crate::extras::third_note(self.lang(), left, &self.time_text(d.minutes[0])))
     }
 }
 
